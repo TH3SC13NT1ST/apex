@@ -9,4 +9,3 @@
   - T-1h: 456 markets, Brier = 0.0712 (52 skipped: no candles at all)
   - T-1h beats T-24h, as expected: the market knows more closer to the release.
   - Check row KXCPI-26JUN-T-0.3 at T-1h: bid 0.92 / ask 0.94, mid 0.93, outcome 0 (a confident miss, adds ~0.86 to the sum).
-  - TODO (Collin): one sentence on what these numbers mean.
