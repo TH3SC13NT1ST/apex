@@ -37,3 +37,37 @@
   reproduces a published result (ETF trend following).
 - Conclusion so far: no tested rule has an edge over Kalshi CPI prices after fees. Next is a model with
   information the market might underuse (Cleveland Fed nowcast, consensus), tested on a locked holdout.
+
+## 2026-12-18
+
+- Step 4 (ETF backtester, `src/fetch_etfs.py`, `src/backtest.py`): monthly rebalance, 10 bp cost per $ traded,
+  weights at month t earn month t+1 (tested). Universe SPY EFA EEM VNQ IEF TLT GLD DBC, cash = SHY.
+  Data: Yahoo via yfinance (unofficial, adjusted for dividends). Mar 2007 - Nov 2026, 237 months.
+
+  | strategy          | CAGR | vol   | Sharpe | maxDD  |
+  |-------------------|------|-------|--------|--------|
+  | trend 12m         | 4.8% | 6.5%  | 0.49   | -10.2% |
+  | equal-weight hold | 6.0% | 11.0% | 0.43   | -34.4% |
+  | 60/40 SPY/IEF     | 8.0% | 9.4%  | 0.67   | -29.5% |
+  | SPY only          | 10.7%| 15.4% | 0.61   | -50.8% |
+
+  - Matches the published pattern (Faber 2007; Moskowitz, Ooi & Pedersen 2012): trend following cuts
+    drawdowns hard and gives up return. Third-party GTAA backtests from 2008 on report ~4.5% CAGR and
+    ~-13% max drawdown, close to ours. Treat the backtester as validated for direction and rough size.
+  - Sharpe differences are not significant (block-bootstrap 95% CIs: vs equal-weight [-0.29, +0.36],
+    vs 60/40 [-0.62, +0.23]). Trend is a risk-control tool here, not a return booster.
+  - Caveat: the ETF list was picked knowing these ETFs survived (mild survivorship bias).
+- G2: PASS (calibration measured, naive baselines scored, backtester reproduces a known result).
+- Step 5 (nowcast model, `src/fetch_nowcast.py`, `src/nowcast_model.py`): Cleveland Fed daily CPI m/m nowcast
+  from the day before each snapshot, sigma from its own past misses (MAE 0.13 pp over 63 months).
+  Holdout = events closing on/after 2025-09-01, locked. Development months only (38 months):
+  - T-24h: Kalshi Brier 0.0979, nowcast 0.1263 (diff CI [-0.0008, +0.0575]).
+  - T-1h:  Kalshi 0.0828, nowcast 0.1097 (diff CI [+0.0041, +0.0505]): nowcast is WORSE.
+  - Trading the nowcast's disagreements: about -2 cents/contract after fees, CIs include zero.
+  - Reading: Kalshi traders already use the nowcast (it's free and public), plus more.
+- G3 decision: NO-GO for "nowcast alone". Hypothesis retired. Holdout NOT opened: it stays locked for a
+  redesigned candidate, so a failed model doesn't use up the one clean test.
+- Step 6 (`src/risk.py`): risk-engine skeleton with the Section 19 limits (2% per position, 10% per event,
+  3% daily / 6% weekly stops, no averaging down, stale-quote and positive-EV checks). No broker code exists.
+- Trial count so far (for multiple-testing honesty): 2 naive baselines, 2 trading rules on them,
+  1 nowcast model, 1 nowcast trading rule = 6 tests on the CPI data. None has shown an edge.
