@@ -195,11 +195,9 @@ function PerformanceCard({ data, b }: { data: AllData; b: ReturnType<typeof book
           <div className="hero-label">Total simulated portfolio value <DataTag kind="sim" /></div>
           <div className="hero-value">{usd(b.equity)}</div>
           <div className="hero-delta">
-            <Delta pill value={b.pnl.all} text={`${signedUsd(b.pnl.all)} · ${signedPct(b.totalReturn, 2)}`} />
-            <span>all time</span>
-            <Delta value={b.pnl.day} text={signedUsd(b.pnl.day)} />
-            <span>today</span>
-            {bench && <span>· SPY {signedPct(bench.metrics.total_return, 2)}</span>}
+            <span><Delta pill value={b.pnl.all} text={`${signedUsd(b.pnl.all)} · ${signedPct(b.totalReturn, 2)}`} /> all time</span>
+            <span><Delta value={b.pnl.day} text={signedUsd(b.pnl.day)} /> today</span>
+            {bench && <span>SPY benchmark {signedPct(bench.metrics.total_return, 2)} all time</span>}
           </div>
         </div>
         <div className="stack-sm" style={{ justifyItems: "end" }}>

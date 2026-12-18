@@ -10,6 +10,7 @@ import { verdict } from "../lib/stats";
 import { useStored } from "../lib/hooks";
 import type { AllData } from "../lib/types";
 
+type Full = Extract<KSummary, { ci: [number, number] }>;
 const COLORS: Record<string, string> = { trend: "--series-3", "equal-weight hold": "--series-2", "60/40 SPY/IEF": "--series-1", "SPY only": "--bench" };
 const BENCHES = ["SPY only", "60/40 SPY/IEF", "equal-weight hold"] as const;
 type Bench = (typeof BENCHES)[number];
@@ -184,7 +185,7 @@ function EtfLab({ data, trials }: { data: AllData; trials: ReturnType<typeof use
               <TimeChart height={220} format={(v) => pct(v, 1)} lines={["trend", bench].map((n) => ({ name: n, color: COLORS[n], area: true, points: r.strategies[n].drawdown.map((v, i) => [r.dates[i], v] as [string, number]) }))} />
             </Card>
             <Card title="Distribution of monthly returns" sub="trend strategy">
-              <Histogram values={t.returns} bins={30} format={(v) => pct(v, 1)} marker={{ value: 0, label: "0" }} color={COLORS.trend} xLabel="monthly return" />
+              <Histogram values={t.returns} bins={30} format={(v) => pct(v, 1)} marker={{ at: 0, label: "0" }} color={COLORS.trend} xLabel="monthly return" />
               <p className="faint" style={{ margin: "6px 0 0" }}>Worst month {pct(t.stats.worst_month)}; {pct(t.returns.filter((x) => x > 0).length / t.returns.length, 0)} of months positive.</p>
             </Card>
           </div>
@@ -251,7 +252,7 @@ function KalshiLab({ data, trials }: { data: AllData; trials: ReturnType<typeof 
     setRun(p);
     trials.add("kalshi:" + JSON.stringify(p));
   };
-  const a = res.all;
+  const a = res.all as Full;
   return (
     <>
       <Card title="Parameters" right={<span className="faint">{dirty ? "changed, not run yet" : "results below match these settings"}</span>}>
@@ -313,7 +314,7 @@ function KalshiLab({ data, trials }: { data: AllData; trials: ReturnType<typeof 
               <TimeChart height={240} format={(v) => signedUsd(v)} baseline={{ value: 0 }} lines={[{ name: "cumulative P&L", color: "--series-1", points: res.curve }]} />
             </Card>
             <Card title="Distribution of trade P&L" sub="per contract">
-              <Histogram values={res.trades.map((t) => t.pnl)} bins={24} format={(v) => signedCents(v)} marker={{ value: 0, label: "0" }} xLabel="P&L per contract" />
+              <Histogram values={res.trades.map((t) => t.pnl)} bins={24} format={(v) => signedCents(v)} marker={{ at: 0, label: "0" }} xLabel="P&L per contract" />
               <p className="faint" style={{ margin: "6px 0 0" }}>Many small wins and a few large losses is the classic shape of selling longshots: the average, not the win rate, decides.</p>
             </Card>
           </div>
@@ -326,7 +327,7 @@ function KalshiLab({ data, trials }: { data: AllData; trials: ReturnType<typeof 
 function SplitRows({ all, is, oos, split }: { all: KSummary; is?: KSummary; oos?: KSummary; split: string | null }) {
   const rows = [{ k: "All development months", s: all }, ...(is ? [{ k: `Before ${split}`, s: is }] : []), ...(oos ? [{ k: `From ${split}`, s: oos }] : [])];
   return (
-    <Table rows={rows} rowKey={(r) => r.k} cols={[
+    <Table rows={rows.map((r) => ({ k: r.k, s: r.s as Full }))} rowKey={(r) => r.k} cols={[
       { key: "k", label: "Period", primary: true, render: (r) => r.k },
       { key: "n", label: "Trades", num: true, render: (r) => r.s.n },
       { key: "w", label: "Win rate", num: true, render: (r) => (r.s.n ? pct(r.s.winRate, 0) : "—") },
@@ -399,7 +400,7 @@ function Robustness({ data }: { data: AllData }) {
           ]} />
           <div className="card-foot">High vol means SPY's trailing 12-month volatility is above its median ({pct(reg.medianVol, 1)}). Trend following is meant to help in downtrends and cost a little in calm uptrends; few months per regime make these estimates noisy.</div>
         </Card>
-        <Card title="Correlation of monthly returns" sub={`${corr.months} months`} right={<DivergingLegend max={1} format={(v) => v.toFixed(0)} lo="−1" hi="+1" />}>
+        <Card title="Correlation of monthly returns" sub={`${corr.months} months`} right={<DivergingLegend max={1} format={(v) => (v > 0 ? "+" : "") + v.toFixed(0)} lo="" hi="" />}>
           <Heatmap rows={corr.tickers} cols={corr.tickers} minCol={44} labelWidth={44}
             value={(i, j) => corr.m[i][j]} format={(v) => v.toFixed(2)} scale={(v) => (v === null ? "transparent" : divColor(v, 1))}
             cellTitle={(i, j, v) => `${corr.tickers[i]} vs ${corr.tickers[j]}: ${num(v)}`} />
@@ -459,7 +460,7 @@ function Forecasts({ data }: { data: AllData }) {
           {fe.out.map((x) => (
             <div key={x.f}>
               <b className="small">{x.label}</b>
-              <Histogram values={x.errors} bins={20} domain={[-1, 1]} format={(v) => v.toFixed(1)} marker={{ value: 0, label: "0" }} color={F_COLOR[x.f]} height={160} />
+              <Histogram values={x.errors} bins={20} domain={[-1, 1]} format={(v) => v.toFixed(1)} marker={{ at: 0, label: "0" }} color={F_COLOR[x.f]} height={160} />
             </div>
           ))}
         </div>

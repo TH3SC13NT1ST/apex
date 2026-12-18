@@ -3,6 +3,8 @@ name: daily research pipeline
 # Cloud copy of the laptop's daily job, so collection keeps going when the laptop is off.
 # It does nothing until the repository variable APEX_CLOUD_ENABLED is set to "true"
 # (see docs/deployment.md for the one-time setup). Read-only public data; no trading.
+# It only collects into the private data repository. It publishes nothing: the dashboard is
+# viewed through the laptop's own server, behind a real login (docs/deployment.md).
 
 on:
   schedule:
@@ -13,8 +15,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: daily-pipeline
@@ -24,21 +24,8 @@ jobs:
   run:
     if: vars.APEX_CLOUD_ENABLED == 'true'
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Check the site will be encrypted
-        if: vars.APEX_PUBLIC_DATA != 'true'
-        env:
-          PASS: ${{ secrets.APEX_SITE_PASSPHRASE }}
-        run: |
-          if [ -z "$PASS" ]; then
-            echo "::error::APEX_SITE_PASSPHRASE is not set. Refusing to publish unencrypted data."
-            exit 1
-          fi
 
       - name: Check out the private data repository
         uses: actions/checkout@v4
@@ -58,7 +45,6 @@ jobs:
         continue-on-error: true
         env:
           APEX_SOURCE: cloud
-          APEX_SITE_PASSPHRASE: ${{ secrets.APEX_SITE_PASSPHRASE }}
         run: python src/pipeline.py --record --etf
 
       - name: Save collected data
@@ -69,20 +55,6 @@ jobs:
           git add -A live raw state
           git commit -q -m "cloud run $(date -u +%Y-%m-%dT%H:%MZ)" || echo "nothing new"
           for i in 1 2 3 4; do git pull -q --rebase && git push -q && break; sleep $((i * 5)); done
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Build the site
-        working-directory: web
-        run: npm ci && npm run build
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: web/dist
-      - id: deploy
-        uses: actions/deploy-pages@v4
 
       - name: Fail the run if any pipeline step failed (GitHub emails you)
         if: steps.pipeline.outcome != 'success'

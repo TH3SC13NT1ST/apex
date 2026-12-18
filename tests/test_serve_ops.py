@@ -146,3 +146,21 @@ def test_freshness_and_storage(tmp_path):
     s = ops.storage_status(tmp_path)
     assert s["raw"] == {"files": 1, "bytes": 5} and s["state"][0]["file"] == "paper_trades_laptop.json"
     assert s["backup"]["git_repo"] is False
+
+
+def test_allowed_users_gate_proxied_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("APEX_ALLOWED_USERS", "me@example.com")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>apex</html>")
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), serve.make_handler(FakeRefresh(), 0, dist, tmp_path))
+    port = httpd.server_address[1]
+    httpd.RequestHandlerClass = serve.make_handler(FakeRefresh(), port, dist, tmp_path)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        assert req(port, "GET", "/")[0] == 200  # direct on the laptop
+        assert req(port, "GET", "/", {"Tailscale-User-Login": "me@example.com"})[0] == 200
+        assert req(port, "GET", "/", {"Tailscale-User-Login": "other@example.com"})[0] == 403
+        assert req(port, "GET", "/", {"X-Forwarded-For": "100.64.0.9"})[0] == 403
+    finally:
+        httpd.shutdown()

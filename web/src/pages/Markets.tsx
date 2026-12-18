@@ -258,7 +258,7 @@ function MarketVsModel({ ladder, model }: { ladder: LadderRow[]; model: Record<s
         <span><i style={{ background: "var(--series-1)" }} />Kalshi market price</span>
         <span><i style={{ background: "var(--series-7)" }} />Nowcast model</span>
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ display: "block" }} role="img" aria-label="Market and model probabilities by strike">
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ display: "block", maxWidth: 760 }} role="img" aria-label="Market and model probabilities by strike">
         {[0, 0.5, 1].map((p) => <g key={p}><line x1={pad.l} x2={W - pad.r} y1={y(p)} y2={y(p)} stroke="var(--grid)" /><text x={pad.l - 6} y={y(p) + 4} fontSize="10" textAnchor="end" fill="var(--text-muted)">{p * 100}%</text></g>)}
         {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={pad.t} y2={H - pad.b} stroke="var(--axis)" strokeDasharray="3 3" />}
         <polyline points={line((r) => r.mkt)} fill="none" stroke="var(--series-1)" strokeWidth="2" />

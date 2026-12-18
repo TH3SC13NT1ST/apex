@@ -16,6 +16,7 @@ Safety
   * Binds to 127.0.0.1 by default. Nothing is reachable from other machines unless you
     deliberately put an authenticated tunnel (e.g. Tailscale Serve) in front of it.
   * Host-header allowlist (DNS-rebinding guard): localhost names plus APEX_ALLOWED_HOSTS.
+  * Optional APEX_ALLOWED_USERS: behind Tailscale Serve, only these tailnet logins may read anything.
   * POST requires the custom header X-APEX-Request: 1, which a web page on another origin cannot
     send without a CORS preflight this server never approves (CSRF guard).
   * Manual refresh is loopback-only unless APEX_ALLOW_REMOTE_REFRESH=1, runs at most once at a
@@ -44,6 +45,7 @@ APP_ID = "apex"
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("font/woff2", ".woff2")
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -119,6 +121,8 @@ def safe_path(base: Path, rel: str) -> Path | None:
 def make_handler(refresh: Refresh, port: int, dist: Path = DIST, data: Path = DATA):
     hosts = allowed_hosts(port)
     remote_refresh = os.environ.get("APEX_ALLOW_REMOTE_REFRESH") == "1"
+    # Optional second check behind Tailscale Serve: only these tailnet logins may read the site.
+    users = {u.strip().lower() for u in os.environ.get("APEX_ALLOWED_USERS", "").split(",") if u.strip()}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "APEX"
@@ -143,10 +147,16 @@ def make_handler(refresh: Refresh, port: int, dist: Path = DIST, data: Path = DA
 
         def _host_ok(self) -> bool:
             host = (self.headers.get("Host") or "").lower()
-            if host in hosts:
-                return True
-            self._json(421, {"error": "unknown host"})
-            return False
+            if host not in hosts:
+                self._json(421, {"error": "unknown host"})
+                return False
+            if users:
+                proxied = any(self.headers.get(h) for h in ("X-Forwarded-For", "Forwarded", "Tailscale-User-Login"))
+                login = (self.headers.get("Tailscale-User-Login") or "").lower()
+                if proxied and login not in users:
+                    self._json(403, {"error": "not an allowed user"})
+                    return False
+            return True
 
         def do_HEAD(self):
             self.do_GET()
