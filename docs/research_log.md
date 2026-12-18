@@ -75,3 +75,6 @@
   First run: 178 CPI, 11 core CPI, 13 payrolls, 16 unemployment, 225 fed funds, 45 Fed-move markets.
   G4 needs 300+ resolved paper forecasts; with roughly 20-40 resolving brackets per month across these series,
   expect that around mid-2027 at the earliest.
+- Dashboard (`web/`, `src/pipeline.py`): every experiment above is now recomputed daily by `src/research.py`
+  and shown with its verdict; numbers match this log. Trial count is 7, which feeds a deflated Sharpe ratio
+  for the ETF trend backtest (DSR 0.77: suggestive, not conclusive). Forward paper trading started 2026-12-18.
