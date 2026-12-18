@@ -14,6 +14,8 @@ export type MarketEvent = {
   event_ticker: string; close_time: string; ladder: LadderRow[];
   implied: { buckets: Bucket[]; mean: number | null } | null;
   implied_mean_history: Point[];
+  /** ticker -> [recorded_at, yes bid, yes ask, volume] for the last 180 days */
+  price_history?: Record<string, [string, number | null, number | null, number | null][]>;
 };
 
 export type Series = {
@@ -84,6 +86,15 @@ export type SystemFile = {
   pipeline_runs: { run_at: string; status: string; steps: Record<string, { ok: boolean; detail: unknown }> }[];
   missed_days: string[]; row_counts: Record<string, number>; last_etf_price_date: string | null;
   notifications: { id: number; created_at: string; level: string; kind: string; message: string }[];
+  schedule?: {
+    task: string; time_local: string; timezone: string; nominal_next_run: string; catch_up_if_missed: boolean | null;
+    registered: boolean | null; detail: Record<string, string>;
+  };
+  freshness?: Record<string, { latest: string | null; cadence: string; source: string }>;
+  storage?: {
+    database_bytes: number; raw: { files: number; bytes: number }; live: { files: number; bytes: number };
+    state: { file: string; bytes: number; modified: string }[]; backup: { git_repo: boolean; last_commit: string | null; remote: boolean | null };
+  };
 };
 
 export type AllData = {

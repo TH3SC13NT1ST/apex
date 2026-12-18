@@ -47,3 +47,27 @@ export function eventLabel(ev: string): string {
 }
 
 export const toTime = (iso: string) => Math.floor(new Date(iso.length === 10 ? iso + "T00:00:00Z" : iso).getTime() / 1000);
+
+export const compactUsd = (v: number | null | undefined) =>
+  v === null || v === undefined || Number.isNaN(v) ? "—" : v.toLocaleString("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 });
+
+export function bytes(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "—";
+  const u = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(i ? 1 : 0)} ${u[i]}`;
+}
+
+export function duration(days: number): string {
+  if (days < 1 / 24) return `${Math.max(1, Math.round(days * 1440))} min`;
+  if (days < 2) return `${Math.round(days * 24)} h`;
+  return `${Math.round(days)} days`;
+}
+
+export const timeOnly = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz, timeZoneName: "short" }) : "—";
