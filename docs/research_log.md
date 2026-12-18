@@ -71,3 +71,7 @@
   3% daily / 6% weekly stops, no averaging down, stale-quote and positive-EV checks). No broker code exists.
 - Trial count so far (for multiple-testing honesty): 2 naive baselines, 2 trading rules on them,
   1 nowcast model, 1 nowcast trading rule = 6 tests on the CPI data. None has shown an edge.
+- Step 7 (`src/record_live.py`): daily live recording started 2026-12-18 for paper trading (see decisions.md).
+  First run: 178 CPI, 11 core CPI, 13 payrolls, 16 unemployment, 225 fed funds, 45 Fed-move markets.
+  G4 needs 300+ resolved paper forecasts; with roughly 20-40 resolving brackets per month across these series,
+  expect that around mid-2027 at the earliest.
