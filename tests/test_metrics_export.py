@@ -64,3 +64,17 @@ def test_missed_days_found_between_runs():
                                ("c", "2026-12-21T13:00:00+00:00", "failed")):
         con.execute("INSERT INTO collection_runs (run_id, recorded_at, status) VALUES (?,?,?)", (run_id, at, status))
     assert missed_days(con, date(2026, 12, 21)) == ["2026-12-19", "2026-12-21"]
+
+
+def test_push_sends_only_new_errors(monkeypatch):
+    import notify_push
+    from store import notify
+    con = connect(":memory:")
+    notify(con, "t1", "error", "collection", "missed 2026-12-19", "a")
+    notify(con, "t2", "info", "paper", "bought something", "b")
+    sent = []
+    monkeypatch.setenv("APEX_NTFY_TOPIC", "test-topic")
+    fake = lambda url, data, timeout, headers: sent.append((url, data))  # noqa: E731
+    assert notify_push.push_new(con, post=fake) == 1
+    assert notify_push.push_new(con, post=fake) == 0  # nothing new the second time
+    assert sent == [("https://ntfy.sh/test-topic", b"missed 2026-12-19")]

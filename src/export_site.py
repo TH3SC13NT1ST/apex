@@ -29,14 +29,28 @@ DISCRETE_STEP = {"KXCPI": 0.1, "KXCPICORE": 0.1, "KXU3": 0.1}
 
 # ---------- writing ----------
 
+_KEYS: dict = {}
+
+
+def site_salt() -> bytes:
+    """A fixed, public salt for this site, so a device can remember its derived key across exports."""
+    return os.environ.get("APEX_SITE_SALT", "apex-research-dashboard-v1").encode("utf-8")
+
+
+def derive_key(passphrase: str, salt: bytes) -> bytes:
+    if (passphrase, salt) not in _KEYS:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+        _KEYS[(passphrase, salt)] = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt,
+                                               iterations=PBKDF2_ROUNDS).derive(passphrase.encode("utf-8"))
+    return _KEYS[(passphrase, salt)]
+
+
 def encrypt(payload: bytes, passphrase: str) -> dict:
-    from cryptography.hazmat.primitives import hashes
+    """AES-256-GCM with a fresh random IV per file; the key comes from the passphrase and site salt."""
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-    salt, iv = os.urandom(16), os.urandom(12)
-    key = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=PBKDF2_ROUNDS).derive(
-        passphrase.encode("utf-8"))
-    ct = AESGCM(key).encrypt(iv, payload, None)
+    salt, iv = site_salt(), os.urandom(12)
+    ct = AESGCM(derive_key(passphrase, salt)).encrypt(iv, payload, None)
     b64 = lambda b: base64.b64encode(b).decode("ascii")  # noqa: E731
     return {"encrypted": True, "v": 1, "kdf": "PBKDF2-SHA256", "rounds": PBKDF2_ROUNDS,
             "salt": b64(salt), "iv": b64(iv), "ct": b64(ct)}

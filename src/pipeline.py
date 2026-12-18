@@ -4,6 +4,15 @@ Run it from the repo root:
     python src/pipeline.py              # everything after recording (use when files already exist)
     python src/pipeline.py --record     # also record live Kalshi prices first (what the schedulers run)
     python src/pipeline.py --rebuild    # delete data/apex.db and rebuild it from the raw files
+    python src/pipeline.py --etf        # also download fresh ETF prices
+
+Environment:
+    APEX_SOURCE=laptop|cloud   which machine this is (labels runs and state files; default laptop)
+    APEX_PAPER=0               skip paper trading here (when another machine is the paper trader)
+    APEX_SITE_PASSPHRASE=...   encrypt the exported site data
+
+The database is a cache. Everything in it comes from raw files plus data/state/ (live decisions
+such as paper trades), so a fresh machine rebuilds it automatically when data/apex.db is missing.
 
 Each step runs even if an earlier one failed, and every failure becomes a notification and a
 red mark on the dashboard's System page. The job exits non-zero if any step failed, so the
@@ -12,6 +21,7 @@ scheduler (Task Scheduler or GitHub Actions) also reports it.
 
 import csv
 import json
+import os
 import statistics
 import sys
 import traceback
@@ -23,7 +33,7 @@ import ingest
 import paper
 import research
 import settle
-from store import DB_PATH, notify, open_db, rows
+from store import DB_PATH, dump_state, load_state, notify, open_db, rows
 
 CENTRAL = ZoneInfo("America/Chicago")
 ETF_RAW = Path("data/raw/etf")
@@ -125,13 +135,15 @@ def run_step(steps: dict, name: str, fn):
     try:
         detail = fn()
         steps[name] = {"ok": True, "detail": detail}
-    except Exception as e:  # noqa: BLE001 - every failure must be recorded, never crash the whole job
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - record every failure, never crash the whole job
         steps[name] = {"ok": False, "detail": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-2000:]}
 
 
 def main(argv: list[str]) -> int:
-    if "--rebuild" in argv and DB_PATH.exists():
+    rebuild = "--rebuild" in argv or not DB_PATH.exists()
+    if rebuild and DB_PATH.exists():
         DB_PATH.unlink()
+    source = os.environ.get("APEX_SOURCE", "laptop")
     steps: dict = {}
     if "--record" in argv:
         import record_live
@@ -144,16 +156,19 @@ def main(argv: list[str]) -> int:
             out = ingest.ingest_live(con)
             out["cpi_archive"] = ingest.ingest_cpi_archive(con)
             out["etf_rows"] = ingest.ingest_etf_prices(con)
-            if "--rebuild" in argv:
+            if rebuild:
                 out["settlement_rows"] = settle.ingest_saved(con)
+            # Every run: merge decisions saved by any machine (e.g. the cloud's paper trades).
+            out["state_rows"] = load_state(con)
             return out
         run_step(steps, "ingest", do_ingest)
         con.commit()
         if "--offline" not in argv:
             run_step(steps, "settle", lambda: {**settle.settle(con, now), **settle.backfill_recent(con, now)})
             con.commit()
-        run_step(steps, "paper", lambda: paper.run(con, now, fade_model(), nowcast_lookup(con), nowcast_sigma()))
-        con.commit()
+        if os.environ.get("APEX_PAPER", "1") != "0":
+            run_step(steps, "paper", lambda: paper.run(con, now, fade_model(), nowcast_lookup(con), nowcast_sigma()))
+            con.commit()
 
         def do_research():
             exps = research.run_all(con)
@@ -181,6 +196,11 @@ def main(argv: list[str]) -> int:
                      json.dumps({k: {kk: vv for kk, vv in v.items() if kk != "trace"} for k, v in steps.items()},
                                 default=str)))
         con.commit()
+        run_step(steps, "save_state", lambda: dump_state(con, source))
+        if os.environ.get("APEX_NTFY_TOPIC"):
+            import notify_push
+            run_step(steps, "push", lambda: notify_push.push_new(con))
+            con.commit()
         import export_site
         run_step(steps, "export", lambda: export_site.export(con, now))
     for name, s in steps.items():

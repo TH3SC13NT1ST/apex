@@ -58,6 +58,16 @@ def save_raw(name: str, markets: list[dict], now: datetime) -> Path:
     return path
 
 
+def changed(name: str, markets: list[dict]) -> bool:
+    """True unless the newest saved file for `name` holds exactly these settled results already."""
+    files = sorted(RAW_DIR.glob(f"{name}_*.json"))
+    if not files:
+        return True
+    old = json.loads(files[-1].read_text(encoding="utf-8"))["markets"]
+    key = lambda ms: sorted((m["ticker"], m.get("result"), m.get("expiration_value")) for m in ms)  # noqa: E731
+    return key(old) != key(markets)
+
+
 def settle(con, now: datetime | None = None, get=requests.get, sleep=time.sleep, save=True) -> dict:
     now = now or datetime.now(timezone.utc)
     settled, errors = 0, []
@@ -91,7 +101,7 @@ def backfill_recent(con, now: datetime | None = None, get=requests.get, sleep=ti
         except requests.RequestException as e:
             errors.append(f"{series}: {e}")
             continue
-        if save and markets:
+        if save and markets and changed(f"{series}_recent", markets):
             save_raw(f"{series}_recent", markets, now)
         for m in markets:
             upsert_market(con, m)

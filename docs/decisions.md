@@ -9,3 +9,10 @@
   laptop was off). Records all open KXCPI, KXCPICORE, KXPAYROLLS, KXU3, KXFED, KXFEDDECISION markets plus the
   Cleveland Fed CPI nowcast into data/live/ (~1 MB/day, not in Git, so back it up). Read-only GET calls only.
   To stop: `Unregister-ScheduledTask -TaskName "APEX record live Kalshi prices"`.
+- 2026-12-18: Research dashboard built (docs/dashboard_plan.md). The daily task now runs the full pipeline
+  (`src/pipeline.py --record --etf`): record, ingest into SQLite, settle, paper-trade, re-run research, export.
+- 2026-12-18: Forward paper strategies frozen as v1 (`src/paper.py`): calibrated longshot fade on KXCPI/KXCPICORE
+  (calibration from dev months only), nowcast disagreement on KXCPI (retired hypothesis, control), ETF trend 12m,
+  SPY buy-and-hold benchmark. $10,000 simulated each. Kalshi strategies act only on markets closing within 48 hours
+  (the range the history tests covered) and only on quotes under 5 minutes old. Changing a rule means a new version id.
+- 2026-12-18: The browser backtest lab only receives CPI rows from development months, so the holdout stays unopened.

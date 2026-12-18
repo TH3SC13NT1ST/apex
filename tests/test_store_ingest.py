@@ -72,3 +72,39 @@ def test_notifications_dedupe():
     con = connect(":memory:")
     assert notify(con, "t", "error", "collection", "missed", "missed:2026-12-18")
     assert not notify(con, "t", "error", "collection", "missed", "missed:2026-12-18")
+
+
+def test_state_survives_a_rebuild_and_merges_two_machines(tmp_path):
+    from store import dump_state, load_state
+    a = connect(":memory:")
+    trade = ("kalshi_calibrated_fade_v1", "KXCPI-27JAN-T0.3", "KXCPI-27JAN", "no", 10, 0.9, 0.07,
+             "2027-01-13T12:00:00+00:00", "2027-01-13T12:01:00+00:00", 0.97, "why")
+    a.execute("INSERT INTO paper_trades (strategy, ticker, event_ticker, side, quantity, entry_price, entry_fee, "
+              "decided_at, logged_at, est_prob, reasoning) VALUES (?,?,?,?,?,?,?,?,?,?,?)", trade)
+    dump_state(a, "laptop", tmp_path)
+    # The cloud made the same kind of decision 10 minutes later, and later saw it settle.
+    b = connect(":memory:")
+    later = trade[:7] + ("2027-01-13T12:10:00+00:00", "2027-01-13T12:11:00+00:00") + trade[9:]
+    b.execute("INSERT INTO paper_trades (strategy, ticker, event_ticker, side, quantity, entry_price, entry_fee, "
+              "decided_at, logged_at, est_prob, reasoning) VALUES (?,?,?,?,?,?,?,?,?,?,?)", later)
+    dump_state(b, "cloud", tmp_path)
+    fresh = connect(":memory:")
+    load_state(fresh, tmp_path)
+    rows = fresh.execute("SELECT decided_at FROM paper_trades").fetchall()
+    assert [r[0] for r in rows] == ["2027-01-13T12:00:00+00:00"]  # one position per contract, first one wins
+
+
+def test_exit_in_one_dump_updates_open_copy_from_another(tmp_path):
+    from store import dump_state, load_state
+    cols = "(strategy, ticker, side, quantity, entry_price, entry_fee, decided_at, logged_at, reasoning"
+    vals = ("s", "T", "no", 1, 0.9, 0.0, "2027-01-01T00:00:00+00:00", "x", "why")
+    a = connect(":memory:")
+    a.execute(f"INSERT INTO paper_trades {cols}) VALUES (?,?,?,?,?,?,?,?,?)", vals)
+    dump_state(a, "a", tmp_path)
+    b = connect(":memory:")
+    b.execute(f"INSERT INTO paper_trades {cols}, exit_price, exit_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+              vals + (1.0, "2027-01-02T00:00:00+00:00"))
+    dump_state(b, "b", tmp_path)
+    fresh = connect(":memory:")
+    load_state(fresh, tmp_path)
+    assert fresh.execute("SELECT exit_price FROM paper_trades").fetchone()[0] == 1.0
