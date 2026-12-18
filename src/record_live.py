@@ -9,6 +9,7 @@ Nothing here can place an order: it only calls public GET endpoints.
 """
 
 import json
+import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -77,12 +78,13 @@ def main() -> None:
     stamp = now.strftime("%Y%m%dT%H%M%SZ")
     day_dir = LIVE_DIR / now.strftime("%Y-%m-%d")
     day_dir.mkdir(parents=True, exist_ok=True)
-    counts = {}
+    counts, errors = {}, []
     for series in SERIES:
         try:
             markets = fetch_open_markets(series)
         except requests.RequestException as e:  # one series failing shouldn't lose the others
             print(f"  {series}: FAILED ({e})")
+            errors.append(f"{series}: {e}")
             continue
         payload = {"source": f"{BASE_URL}/markets", "series_ticker": series, "recorded_at": now.isoformat(),
                    "count": len(markets), "markets": markets}
@@ -98,7 +100,24 @@ def main() -> None:
         counts["nowcast months"] = len(nowcasts)
     except (requests.RequestException, ValueError, KeyError) as e:
         print(f"  nowcast: FAILED ({e})")
+        errors.append(f"nowcast: {e}")
+    write_manifest(day_dir, stamp, now, counts, errors)
     print(f"{now:%Y-%m-%d %H:%M} UTC recorded -> {day_dir}: {counts}")
+    if errors and not counts:
+        raise SystemExit(1)  # a total failure should fail the scheduled job, so it gets noticed
+
+
+def write_manifest(day_dir: Path, stamp: str, now: datetime, counts: dict, errors: list[str]) -> Path:
+    """One small file per run saying what worked, so the dashboard can show failures and gaps."""
+    expected = len(SERIES) + 1  # every series plus the nowcast
+    status = "ok" if not errors else ("failed" if not counts else "partial")
+    if len(counts) < expected and not errors:
+        status = "partial"
+    path = day_dir / f"run_{stamp}.json"
+    path.write_text(json.dumps({"run_id": stamp, "recorded_at": now.isoformat(),
+                                "source": os.environ.get("APEX_SOURCE", "laptop"),
+                                "status": status, "counts": counts, "errors": errors}), encoding="utf-8")
+    return path
 
 
 if __name__ == "__main__":
