@@ -16,6 +16,7 @@ from pathlib import Path
 import pandas as pd
 
 import backtest
+import ops
 import paper
 from fetch_etfs import CASH, UNIVERSE
 from metrics import max_drawdown, sharpe
@@ -134,8 +135,16 @@ def market_payload(con, series: str, now: datetime) -> dict:
             d = implied_distribution(lad, series) if series != "KXFEDDECISION" else None
             if d and d["mean"] is not None:
                 mean_hist.append([t, d["mean"]])
+        # Every contract's recorded quotes (last 180 days), for the contract detail view.
+        cutoff = (now - timedelta(days=180)).isoformat()
+        ph = {}
+        for h in rows(con, """SELECT s.ticker, s.recorded_at, s.yes_bid, s.yes_ask, s.volume FROM market_snapshots s
+                              JOIN markets m USING (ticker) WHERE m.event_ticker = ? AND s.recorded_at >= ?
+                              ORDER BY s.recorded_at""", (ev, cutoff)):
+            ph.setdefault(h["ticker"], []).append([h["recorded_at"], h["yes_bid"], h["yes_ask"], h["volume"]])
         out_events.append({"event_ticker": ev, "close_time": min(r["close_time"] for r in ladder),
-                           "ladder": ladder, "implied": dist, "implied_mean_history": mean_hist})
+                           "ladder": ladder, "implied": dist, "implied_mean_history": mean_hist,
+                           "price_history": ph})
     out_events.sort(key=lambda e: e["close_time"])
     # Released values for past events (one per event), from settled markets.
     released = rows(con, """SELECT event_ticker, MIN(close_time) AS close_time, MAX(settled_value) AS value
@@ -349,7 +358,8 @@ def system_payload(con, now: datetime) -> dict:
     return {"status": status, "last_successful_collection": last_ok["recorded_at"] if last_ok else None,
             "hours_since_collection": stale_hours, "collection_runs": runs[:120], "pipeline_runs": prun,
             "missed_days": missed, "row_counts": counts, "last_etf_price_date": last_etf,
-            "notifications": rows(con, "SELECT * FROM notifications ORDER BY id DESC LIMIT 100")}
+            "notifications": rows(con, "SELECT * FROM notifications ORDER BY id DESC LIMIT 100"),
+            "schedule": ops.scheduler_status(now), "freshness": ops.freshness(con), "storage": ops.storage_status()}
 
 
 def export(con, now: datetime | None = None, out_dir: Path = OUT_DIR) -> dict:

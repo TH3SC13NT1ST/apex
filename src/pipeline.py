@@ -139,7 +139,47 @@ def run_step(steps: dict, name: str, fn):
         steps[name] = {"ok": False, "detail": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-2000:]}
 
 
+LOCK_PATH = Path("data/.pipeline.lock")
+LOCK_STALE_MINUTES = 30
+
+
+class RunLock:
+    """One pipeline run at a time (scheduled task, manual refresh, or a terminal). A lock older than
+    30 minutes is treated as left over from a crash and taken over."""
+
+    def __init__(self, path: Path = LOCK_PATH):
+        self.path = path
+        self.held = False
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.path.exists():
+            age = (datetime.now().timestamp() - self.path.stat().st_mtime) / 60
+            if age < LOCK_STALE_MINUTES:
+                raise RuntimeError(f"another pipeline run started {age:.0f} min ago and is still running")
+            self.path.unlink(missing_ok=True)
+        fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, f"{os.getpid()} {datetime.now(timezone.utc).isoformat()}".encode())
+        os.close(fd)
+        self.held = True
+        return self
+
+    def __exit__(self, *exc):
+        if self.held:
+            self.path.unlink(missing_ok=True)
+        return False
+
+
 def main(argv: list[str]) -> int:
+    try:
+        with RunLock():
+            return _main(argv)
+    except RuntimeError as e:
+        print(f"SKIP pipeline: {e}")
+        return 3
+
+
+def _main(argv: list[str]) -> int:
     rebuild = "--rebuild" in argv or not DB_PATH.exists()
     if rebuild and DB_PATH.exists():
         DB_PATH.unlink()
