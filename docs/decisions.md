@@ -30,3 +30,7 @@
   on their own branch, must pass independent validation (scope, regression test, full suite, the check re-run on real
   data, secrets scan) before a push, and are never merged without Collin's review. To stop them, delete the
   `evolve.py fix` line from `scripts/evolution_weekly.cmd`.
+- 2026-12-19: Continuous recorder (`src/stream.py`, task "APEX continuous recorder") polls public Kalshi data every
+  60 s and stores only changes. Automatic paper trading for frozen Evolution candidates ($250 each). Real-money path
+  built but off: Collin's own `live.json`, empty strategy list by default, caps $5/order, $25/day, $250 total, STOP
+  file. Collin asked for automatic real-money trading; per standing rules Claude does not switch it on or place orders.
