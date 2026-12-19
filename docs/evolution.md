@@ -135,3 +135,17 @@ dashboard's Diagnostics tab. `python src\evolve.py fix --dry-run` shows what it 
 3. Point-in-time macro data (ALFRED vintages, Treasury breakevens), each evaluated for licence and leakage.
 4. Online recalibration from settled forward data; conformal intervals for the CPI print.
 5. Gradient boosting once there are about 2,000 forward contracts; deep models only far beyond that.
+
+## First multi-problem cycle (C20261219T0533Z)
+
+| Problem | Dev releases (contracts) | Market Brier | Best alternative | Verdict |
+|---|---|---|---|---|
+| CPI, headline | 38 (525) | 0.0883 | equal-weight ensemble 0.0807 | already tested, not significant |
+| CPI, core | 38 (490) | 0.0890 | Bayesian logistic 0.0877 | 6 tested, none significant |
+| Nonfarm payrolls | 29 (398) | 0.1324 | binned 0.1360 (worse) | 6 tested, none significant |
+| Unemployment rate | 49 (601) | 0.1061 | binned 0.1071 (worse) | 6 tested, none significant |
+| Fed funds target | 31 (291) | 0.0036 | isotonic 0.0000 | isotonic and binned frozen for forward confirmation |
+
+The Fed result is real but tiny in money terms: a day before a decision these markets already sit at 1-3 cents
+or 97-99 cents, and recalibration only pushes them closer to 0 or 1. After fees there is almost nothing to trade.
+It still has to pass the forward gate and Collin's approval like any challenger.

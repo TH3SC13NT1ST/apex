@@ -169,7 +169,7 @@ function ProblemsCard({ ev }: { ev: EvolutionFile }) {
   const rows = Object.entries(P).map(([id, p]) => {
     const champ = p.leaderboard.find((r) => r.model_id === p.champion);
     const best = p.leaderboard.filter((r) => r.model_id !== p.champion && r.brier !== null).sort((a, b) => a.brier! - b.brier!)[0];
-    const exps = ev.experiments.filter((e) => (e.problem ?? CPI) === id && e.cycle === ev.latest!.id);
+    const exps = ev.experiments.filter((e) => (e.problem ?? CPI) === id && e.cycle === ev.latest!.id && e.data === "dev walk-forward");
     return { id, p, champ, best, exps };
   });
   return (

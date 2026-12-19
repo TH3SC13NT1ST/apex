@@ -236,7 +236,7 @@ def build_zoo() -> dict[str, Model]:
         Model("ensemble_equal_v1", "Market + nowcast equal-weight ensemble", "ensemble",
               "Average of market and nowcast in log-odds, no fitted weights.", 0, _no_fit, _ensemble_predict,
               ("nowcast",)),
-        Model("bayes_logistic_v1", "Bayesian logistic (market, nowcast gap, spread, horizon)", "bayesian",
+        Model("bayes_logistic_v1", "Bayesian logistic (market, spread, horizon; nowcast gap for CPI)", "bayesian",
               "MAP logistic with a unit Gaussian prior; Laplace posterior gives each prediction an "
               "uncertainty used for abstention.", 5, *bayes),
     ]
