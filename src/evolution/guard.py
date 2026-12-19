@@ -26,7 +26,7 @@ LIMITS = {
     "bootstrap_draws": 2000,
     "max_ideas": 25,
     "outside_requests": 6,          # paper searches per cycle (arXiv, free, no key)
-    "outside_request_gap_s": 3.0,   # arXiv asks for >= 3 s between calls
+    "outside_request_gap_s": 5.0,   # arXiv asks for >= 3 s between calls; be gentler
     "test_timeout_s": 15 * 60,
 }
 

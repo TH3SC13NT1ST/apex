@@ -192,24 +192,39 @@ def parse_arxiv(xml_text: str) -> list[dict]:
 
 
 def search_papers(led: Ledger, max_requests: int, gap_s: float, per_query: int = 5, http_get=None) -> dict:
-    """Ask arXiv (free, no key) for the newest papers on APEX's topics; store new ones as 'retrieved'."""
+    """Ask arXiv (free, no key) for the newest papers on APEX's topics; store new ones as 'retrieved'.
+
+    Polite by design: at most `max_requests` queries, `gap_s` seconds apart, one slow retry when arXiv
+    says it is busy (429/503), and it stops after two failures in a row instead of hammering the API."""
     if http_get is None:
         import requests
 
         def http_get(url):
-            r = requests.get(url, timeout=20, headers={"User-Agent": "apex-research/1.0"})
+            for attempt in range(2):
+                r = requests.get(url, timeout=45, headers={"User-Agent": "apex-research/1.0 (weekly literature check)"})
+                if r.status_code in (429, 503) and attempt == 0:
+                    time.sleep(max(gap_s * 3, 15))
+                    continue
+                r.raise_for_status()
+                return r.text
             r.raise_for_status()
             return r.text
-    found, new, errors = 0, 0, []
+    found, new, errors, streak = 0, 0, [], 0
     for i, q in enumerate(ARXIV_QUERIES[:max_requests]):
+        if streak >= 2:
+            errors.append("stopped early after two failures in a row (arXiv busy or offline)")
+            break
         if i:
             time.sleep(gap_s)
-        url = (f"http://export.arxiv.org/api/query?search_query={quote(q)}&sortBy=submittedDate"
+        url = (f"https://export.arxiv.org/api/query?search_query={quote(q)}&sortBy=submittedDate"
                f"&sortOrder=descending&max_results={per_query}")
         try:
             entries = parse_arxiv(http_get(url))
+            streak = 0
         except Exception as e:  # noqa: BLE001 - offline or rate-limited: note it and carry on
-            errors.append(f"{q}: {type(e).__name__}")
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            errors.append(f"{q}: {type(e).__name__}{f' {code}' if code else ''}")
+            streak += 1
             continue
         for p in entries:
             found += 1
