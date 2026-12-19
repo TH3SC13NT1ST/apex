@@ -9,6 +9,11 @@
   AC power only, so on battery it waits). If the run is still missed, the task **"APEX catch up missed
   run"** runs `scripts\catch_up.cmd` two minutes after you sign in, which runs the job only if no run
   has happened since 7:00 AM that day. A missed run also shows as a warning on the Operations page.
+- The task **"APEX release-window recording"** runs `src\release_watch.py` every 5 minutes. When a
+  CPI, jobs or Fed market closes within 2 hours, it saves that event's full bid/ask quotes to
+  `data\raw\release_windows\` (about 1 MB per release); otherwise it exits at once. It is research
+  data only: it never trades, and paper trading stays on the 7:00 AM check. Log: `logs\release_watch.log`.
+  It runs only while the laptop is awake (it does not wake it).
 - The task **"APEX dashboard server"** starts `src\serve.py` at sign-in with no window, so the
   dashboard (and the Tailscale address) is up whenever you're signed in.
 - **Open the dashboard:** double-click `scripts\serve_dashboard.cmd`, or run it from a terminal. It
@@ -103,6 +108,6 @@ This sends notification text to ntfy.sh, a third-party service, so it is off by 
 ## Stopping everything
 
 - Laptop: `Unregister-ScheduledTask -TaskName "APEX record live Kalshi prices"` (likewise
-  "APEX catch up missed run" and "APEX dashboard server")
+  "APEX catch up missed run", "APEX dashboard server" and "APEX release-window recording")
 - Cloud: set `APEX_CLOUD_ENABLED` to `false`, or disable the workflow.
 - Remote access: `tailscale serve reset`.
