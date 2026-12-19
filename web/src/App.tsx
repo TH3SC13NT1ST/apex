@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { ChevronRight, Ellipsis, Lock, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Sun } from "lucide-react";
 import { forgetKey, loadFile, loadManifest, rememberedKey, unlock, type Manifest } from "./lib/data";
 import type { AllData } from "./lib/types";
-import { requestRefresh, serverStatus, type ServerStatus } from "./lib/api";
+import { requestEvolutionRun, requestRefresh, serverStatus, type ServerStatus } from "./lib/api";
 import { useStored } from "./lib/hooks";
 import { ago, dateTime } from "./lib/format";
 import { Logo, Wordmark } from "./components/Logo";
@@ -17,6 +17,7 @@ import { ResearchPage } from "./pages/Research";
 import { LabPage } from "./pages/Lab";
 import { AssistantPage } from "./pages/Assistant";
 import { OpsPage } from "./pages/Ops";
+import { EvolutionPage } from "./pages/Evolution";
 
 function parseHash() {
   const raw = window.location.hash.replace(/^#\/?/, "");
@@ -70,7 +71,9 @@ export default function App() {
       const key = m.encrypted ? rememberedKey() : null;
       if (m.encrypted && !key) return setLocked(true);
       const [markets, paper, research, backtest, system] = await Promise.all(FILES.map((f) => loadFile<any>(f, key)));
-      setData({ markets, paper, research, backtest, system });
+      // Optional: written by the Evolution Engine, missing until its first cycle.
+      const evolution = await loadFile<any>("evolution", key).catch((e) => { if (String(e).includes("OperationError")) throw e; return null; });
+      setData({ markets, paper, research, backtest, system, evolution });
       setLocked(false);
       setError(null);
     } catch (e) {
@@ -107,6 +110,20 @@ export default function App() {
     }, 4000);
     return () => clearInterval(t);
   }, [server?.refresh.running, load]);
+
+  // Same for a research cycle started from the Evolution page.
+  useEffect(() => {
+    if (!server?.evolution?.running) return;
+    const t = setInterval(async () => {
+      const s = await serverStatus();
+      setServer(s);
+      if (s && !s.evolution?.running) {
+        await load();
+        setToast(s.evolution?.last_exit === 0 ? "Research cycle finished. Evolution page updated." : "Research cycle finished with errors. See its Diagnostics tab and logs/evolution.log.");
+      }
+    }, 4000);
+    return () => clearInterval(t);
+  }, [server?.evolution?.running, load]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -165,6 +182,7 @@ export default function App() {
     else if (section === "research") page = <ResearchPage data={data} focus={sub} />;
     else if (section === "lab") page = <LabPage data={data} tab={sub || "etf"} />;
     else if (section === "assistant") page = <AssistantPage data={data} q={sub} />;
+    else if (section === "evolution") page = <EvolutionPage data={data} tab={sub} server={server} onRun={startEvolution} />;
     else if (section === "ops") page = <OpsPage data={data} server={server} onRefresh={startRefresh} />;
     else page = <CommandCenter data={data} />;
   }
@@ -176,6 +194,16 @@ export default function App() {
       setServer(await serverStatus());
     } catch (e) {
       setToast(`Refresh failed: ${String(e)}`);
+    }
+  }
+
+  async function startEvolution() {
+    try {
+      const r = await requestEvolutionRun();
+      setToast(r.message);
+      setServer(await serverStatus());
+    } catch (e) {
+      setToast(`Could not start the research cycle: ${String(e)}`);
     }
   }
 

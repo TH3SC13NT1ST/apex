@@ -16,3 +16,17 @@
   SPY buy-and-hold benchmark. $10,000 simulated each. Kalshi strategies act only on markets closing within 48 hours
   (the range the history tests covered) and only on quotes under 5 minutes old. Changing a rule means a new version id.
 - 2026-12-18: The browser backtest lab only receives CPI rows from development months, so the holdout stays unopened.
+- 2026-12-19: Evolution Engine phase 1 (docs/evolution.md) on branch `evolution-engine`. Weekly research cycle,
+  Windows task "APEX weekly research cycle", Sundays 9:00 AM Central (`scripts/evolution_weekly.cmd`). Champion for
+  CPI bracket probabilities = Kalshi mid price (`market_mid_v1`). Challengers must pass a pre-registered dev gate
+  (paired Brier, Holm across the cycle, no deterioration), then a forward gate on markets settling after they were
+  frozen (4+ releases, 60+ contracts), then Collin's approval (`src/evolve.py approve`). Results are append-only and
+  hash-chained in data/evolution/ledger/. The engine reads data/apex.db read-only and never touches paper strategies.
+  To stop the schedule: `Unregister-ScheduledTask -TaskName "APEX weekly research cycle" -Confirm:$false`.
+- 2026-12-19: Evolution Engine phase 2. New problems (core CPI, payrolls, unemployment, Fed funds target) use the
+  same holdout boundary as CPI: events closing on or after 2025-09-01 are locked. Fixed before any of their prices
+  were looked at, and holdout prices are not downloaded at all. Development data = Kalshi historical hourly candles,
+  the last candle that ended by T-24h / T-1h. Automated fixes (`src/evolution/fixer.py`) run after the weekly cycle
+  on their own branch, must pass independent validation (scope, regression test, full suite, the check re-run on real
+  data, secrets scan) before a push, and are never merged without Collin's review. To stop them, delete the
+  `evolve.py fix` line from `scripts/evolution_weekly.cmd`.

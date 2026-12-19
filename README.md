@@ -23,6 +23,7 @@ code**: every network call is a public, read-only GET, and nothing connects to a
 | Pipeline | record → ingest → settle → paper → research → health → export, with every failure recorded | `src/pipeline.py` |
 | Dashboard | React + TypeScript app: command center, markets, paper trading, strategy registry, backtest lab, assistant, operations | `web/` |
 | Local server | Serves the dashboard on 127.0.0.1 with fresh data and a safe manual refresh | `src/serve.py`, `src/ops.py` |
+| Evolution Engine | Weekly research cycle: self-diagnostics, permanent mistake database, pre-registered champion-vs-challenger tests (dev gate, forward gate, human approval), research memory, ranked ideas, weekly report; hash-chained append-only ledger (see `docs/evolution.md`) | `src/evolution/`, `src/evolve.py` |
 
 ## Results so far
 

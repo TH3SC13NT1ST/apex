@@ -99,4 +99,6 @@ export type SystemFile = {
 
 export type AllData = {
   markets: MarketsFile; paper: PaperFile; research: ResearchFile; backtest: BacktestInputs; system: SystemFile;
+  /** Written by the Evolution Engine (src/evolution); absent until its first cycle runs. */
+  evolution: import("./evolution").EvolutionFile | null;
 };
