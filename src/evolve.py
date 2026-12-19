@@ -7,6 +7,7 @@
     python src/evolve.py verify                       check the ledger's hash chains
     python src/evolve.py fix [--dry-run] [--no-push]  turn failed checks into reviewed fix branches
     python src/evolve.py fetch-history [--max N]      download dev-period prices for the extra problems
+    python src/evolve.py frequency fetch|run          observation-frequency experiment (1-minute archive)
 
 The approval desk (only a person runs these; the engine never calls them):
     python src/evolve.py approve <request-id> --by <name>
@@ -65,6 +66,9 @@ def main(argv: list[str]) -> int:
     if cmd == "fix":
         from evolution import fixer
         return fixer.main(rest)
+    if cmd == "frequency":
+        from evolution import frequency
+        return frequency.main(rest)
     if cmd == "fetch-history":
         from evolution import history, problems
         series = [p.series for p in problems.PROBLEMS.values() if not p.cpi_features]

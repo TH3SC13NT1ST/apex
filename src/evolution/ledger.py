@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path("data/evolution")
 GENESIS = "0" * 64
 STREAMS = ("experiments", "mistakes", "knowledge", "models", "cycles", "diagnostics", "approvals", "audit",
-           "predictions", "ideas")
+           "predictions", "ideas", "orders", "settlements")
 
 
 def now_iso() -> str:

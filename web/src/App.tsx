@@ -18,6 +18,7 @@ import { LabPage } from "./pages/Lab";
 import { AssistantPage } from "./pages/Assistant";
 import { OpsPage } from "./pages/Ops";
 import { EvolutionPage } from "./pages/Evolution";
+import { MonitorPage } from "./pages/Monitor";
 
 function parseHash() {
   const raw = window.location.hash.replace(/^#\/?/, "");
@@ -183,6 +184,7 @@ export default function App() {
     else if (section === "lab") page = <LabPage data={data} tab={sub || "etf"} />;
     else if (section === "assistant") page = <AssistantPage data={data} q={sub} />;
     else if (section === "evolution") page = <EvolutionPage data={data} tab={sub} server={server} onRun={startEvolution} />;
+    else if (section === "live") page = <MonitorPage />;
     else if (section === "ops") page = <OpsPage data={data} server={server} onRefresh={startRefresh} />;
     else page = <CommandCenter data={data} />;
   }

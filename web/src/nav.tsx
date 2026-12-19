@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import {
-  Activity, BookOpenCheck, CalendarClock, ChartCandlestick, Dna, FlaskConical, Layers, LayoutDashboard, SlidersHorizontal, TrendingUp, Wallet,
+  Activity, BookOpenCheck, Radio, CalendarClock, ChartCandlestick, Dna, FlaskConical, Layers, LayoutDashboard, SlidersHorizontal, TrendingUp, Wallet,
 } from "lucide-react";
 
 export type NavItem = { id: string; label: string; icon: ReactNode; match: (r: string) => boolean; mobile?: string };
@@ -13,6 +13,7 @@ export const NAV: NavGroup[] = [
     group: "Monitor",
     items: [
       { id: "", label: "Command Center", icon: <LayoutDashboard />, match: (r) => r === "", mobile: "Home" },
+      { id: "live", label: "Live monitor", icon: <Radio />, match: starts("live") },
       { id: "paper", label: "Paper Trading", icon: <Wallet />, match: starts("paper"), mobile: "Paper" },
       { id: "assistant", label: "Research Assistant", icon: <BookOpenCheck />, match: starts("assistant") },
     ],

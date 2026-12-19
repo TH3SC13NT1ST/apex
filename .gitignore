@@ -10,3 +10,8 @@ web/public/data/
 
 # Screenshots show the simulated portfolio; keep them local (public repo)
 docs/screenshots/
+
+# Never commit API keys
+*.pem
+*.key
+live.json

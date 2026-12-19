@@ -166,3 +166,16 @@ def test_fix_session_in_isolated_branch_is_recorded_not_merged(tmp_path, monkeyp
     assert rec["type"] == "fix" and "rounding" in rec["summary"]
     assert any(a["action"] == "fix_session_end" for a in led.read("audit"))
     assert fixer.run(led, push=False, claude=str(fake), now=now + timedelta(days=1), validator=validator) == []
+
+
+def test_frequency_observers_never_see_the_future():
+    from evolution import frequency
+    dec = 1_700_000_000
+    assert frequency.last_look(dec, None) == dec
+    assert frequency.last_look(dec, 300) <= dec and dec - frequency.last_look(dec, 300) < 300
+    d = frequency.last_look(dec, 86400)
+    assert d <= dec and dec - d < 86400 and (d - frequency.DAILY_ANCHOR_S) % 86400 == 0
+    cs = [candle(dec - 600, "0.40", "0.42"), candle(dec - 60, "0.60", "0.62"), candle(dec + 60, "0.90", "0.92")]
+    assert frequency.observation(cs, dec)[0] == pytest.approx(0.61)
+    seen = frequency.observation(cs, frequency.last_look(dec, 3600))[1]
+    assert seen is None or seen <= frequency.last_look(dec, 3600)
