@@ -5,9 +5,12 @@
 - Windows Task Scheduler task **"APEX record live Kalshi prices"** runs `scripts\record_live.cmd`
   daily at 7:00 AM Central. That runs the whole pipeline: record, ETF prices, ingest, settle,
   paper trades, research, health checks, export. Log: `logs\record_live.log`.
-- The task's logon mode is "Interactive only" and "start when available" is on: the laptop must be
-  on and signed in. A run that still gets missed (for example, the laptop was asleep at 7:00) shows
-  as a warning on the Operations page, which also has a **Collect now** button (laptop only).
+- The task wakes the laptop from sleep at 7:00 when it is plugged in (Windows allows wake timers on
+  AC power only, so on battery it waits). If the run is still missed, the task **"APEX catch up missed
+  run"** runs `scripts\catch_up.cmd` two minutes after you sign in, which runs the job only if no run
+  has happened since 7:00 AM that day. A missed run also shows as a warning on the Operations page.
+- The task **"APEX dashboard server"** starts `src\serve.py` at sign-in with no window, so the
+  dashboard (and the Tailscale address) is up whenever you're signed in.
 - **Open the dashboard:** double-click `scripts\serve_dashboard.cmd`, or run it from a terminal. It
   opens http://localhost:8765. If APEX is already running it just opens the browser, so it never
   fights over the port the way `vite preview` did.
@@ -99,6 +102,7 @@ This sends notification text to ntfy.sh, a third-party service, so it is off by 
 
 ## Stopping everything
 
-- Laptop: `Unregister-ScheduledTask -TaskName "APEX record live Kalshi prices"`
+- Laptop: `Unregister-ScheduledTask -TaskName "APEX record live Kalshi prices"` (likewise
+  "APEX catch up missed run" and "APEX dashboard server")
 - Cloud: set `APEX_CLOUD_ENABLED` to `false`, or disable the workflow.
 - Remote access: `tailscale serve reset`.
