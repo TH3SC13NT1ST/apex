@@ -137,3 +137,19 @@ def test_live_only_for_listed_strategies(env):
     sent = []
     trader(env, p=0.30, post=lambda *a, **k: sent.append(1)).on_quotes({"KXPAYROLLS-27JAN-T100": state()}, NOW)
     assert not sent
+
+
+def test_setup_saves_disarmed_and_arm_is_separate(env, monkeypatch, tmp_path_factory):
+    keydir = tmp_path_factory.mktemp("outside")
+    (keydir / "k.key").write_text("not read by setup")
+    answers = iter(["key-id-123", str(keydir / "k.key")])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    assert autotrade.setup() == 0
+    cfg = json.loads((env / "live.json").read_text())
+    assert cfg["enabled"] is False and cfg["key_id"] == "key-id-123" and cfg["strategies"] == []
+    assert autotrade.live_config() is None
+    monkeypatch.setattr("builtins.input", lambda prompt="": "")
+    assert autotrade.arm() == 1 and json.loads((env / "live.json").read_text())["enabled"] is False
+    monkeypatch.setattr("builtins.input", lambda prompt="": autotrade.CONFIRMATION)
+    assert autotrade.arm() == 0 and json.loads((env / "live.json").read_text())["enabled"] is True
+    assert autotrade.disarm() == 0 and json.loads((env / "live.json").read_text())["enabled"] is False

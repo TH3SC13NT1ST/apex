@@ -373,16 +373,45 @@ def setup() -> int:
     if str(Path(pem).resolve()).lower().startswith(str(ROOT.resolve()).lower()):
         print("The key file is inside the APEX folder, which is a public repository. Move it elsewhere first.")
         return 1
-    print(f"\nTo switch live trading on, type this sentence exactly:\n  {CONFIRMATION}")
-    typed = input("> ").strip()
     DIR.mkdir(parents=True, exist_ok=True)
-    cfg = {"enabled": typed == CONFIRMATION, "confirmation": typed, "key_id": key_id, "private_key_path": pem,
-           "strategies": [], "per_order": CAPS.per_order, "per_day": CAPS.per_day, "total_open": CAPS.total_open,
+    cfg = {"enabled": False, "confirmation": "", "key_id": key_id, "private_key_path": pem, "strategies": [],
+           "per_order": CAPS.per_order, "per_day": CAPS.per_day, "total_open": CAPS.total_open,
            "written_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     LIVE_CONFIG.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
-    print(f"\nWrote {LIVE_CONFIG}. enabled = {cfg['enabled']}. strategies = [] (no strategy trades live yet).")
-    print("To let a strategy trade real money, add its id to \"strategies\" in that file.")
-    print(f"To stop everything instantly, create the file {STOP_FILE}.")
+    print(f"\nSaved the key ID and file location to {LIVE_CONFIG}. Live trading is OFF (disarmed).")
+    print("Next: test the key (read-only):   .venv\\Scripts\\python src\\autotrade.py check")
+    print("Arming is a separate step, later:  .venv\\Scripts\\python src\\autotrade.py arm")
+    return 0
+
+
+def arm() -> int:
+    """Run by Collin himself: switch live trading on (still no strategy trades until listed)."""
+    if not LIVE_CONFIG.exists():
+        print("Run setup first.")
+        return 1
+    cfg = json.loads(LIVE_CONFIG.read_text(encoding="utf-8"))
+    print(f"Caps: ${cfg['per_order']} per order, ${cfg['per_day']} new risk per day, ${cfg['total_open']} open in total.")
+    print(f"To arm live trading, type this sentence exactly (or press Enter to cancel):\n  {CONFIRMATION}")
+    try:
+        typed = input("> ").strip()
+    except (KeyboardInterrupt, EOFError):
+        typed = ""
+    if typed != CONFIRMATION:
+        print("Not armed. Nothing changed.")
+        return 1
+    cfg.update(enabled=True, confirmation=typed, armed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    LIVE_CONFIG.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+    print(f"Armed. Live strategies: {cfg['strategies'] or 'none (nothing will trade until you add one)'}.")
+    print(f"Disarm any time:  .venv\\Scripts\\python src\\autotrade.py disarm   (or create {STOP_FILE})")
+    return 0
+
+
+def disarm() -> int:
+    if LIVE_CONFIG.exists():
+        cfg = json.loads(LIVE_CONFIG.read_text(encoding="utf-8"))
+        cfg.update(enabled=False, confirmation="")
+        LIVE_CONFIG.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+    print("Live trading is OFF.")
     return 0
 
 
@@ -417,5 +446,9 @@ if __name__ == "__main__":
         sys.exit(setup())
     if cmd == "check":
         sys.exit(check())
+    if cmd == "arm":
+        sys.exit(arm())
+    if cmd == "disarm":
+        sys.exit(disarm())
     print(json.dumps(summary(), indent=1, default=str))
     sys.exit(0)

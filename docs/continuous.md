@@ -12,7 +12,7 @@ Full feasibility assessment: the "APEX continuous monitoring: feasibility assess
 
 ## Real money (off)
 
-Live orders need all of: `data/autotrade/live.json` written by Collin with `python src/autotrade.py setup`
+Live orders need all of: `data/autotrade/live.json` written by Collin with `python src/autotrade.py setup` (saves the key, disarmed) and armed with `python src/autotrade.py arm`
 (typed confirmation, key ID, key file outside the repo); the strategy's id in its `strategies` list (empty by
 default); no `data/autotrade/STOP` file. Caps in code: $5 per order, $25 new risk per day, $250 open in total.
 Orders are Kalshi V2 immediate-or-cancel limit orders at the quoted price. `python src/autotrade.py check`
