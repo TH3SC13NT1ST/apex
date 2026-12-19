@@ -106,7 +106,8 @@ Do this, in order:
 4. Add a regression test under tests/ that fails without your fix and passes with it.
 5. Run the full test suite until it passes.
 6. Write FIX_NOTES.md: problem, root cause, fix, test added, anything uncertain.
-7. Commit everything with a clear message (git add, git commit). Do not push or merge.
+7. Commit everything with a clear message. Run `git add -A` and `git commit -m "..."` as two separate
+   commands (no `&&` chains; prefer the Bash tool). Do not push or merge.
 
 Rules: never edit anything under data/, web/public/data/, .github/ or scripts/; never weaken, skip or delete
 a test or a safeguard to make a check pass; never change evaluation results or thresholds to look better.
@@ -192,18 +193,25 @@ def run(led: Ledger | None = None, max_fixes: int = 2, push: bool = True, dry_ru
         wt = WORKTREES / branch.replace("/", "-")
         git("worktree", "add", "-b", branch, str(wt), base_sha)
         led.audit("evolution-fixer", "fix_session_start", {"check": issue["check"], "branch": branch})
-        allowed = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git add:*)",
-                   "Bash(git commit:*)", "Bash(git log:*)", f"Bash({py} -m pytest:*)"]
+        shell = ["git status:*", "git diff:*", "git add:*", "git commit:*", "git log:*", f"{py} -m pytest:*"]
+        # On Windows Claude Code may run shell commands through either its Bash or its PowerShell tool.
+        allowed = ["Read", "Edit", "Write", "Glob", "Grep", *[f"{t}({c})" for t in ("Bash", "PowerShell") for c in shell]]
         prefix = [sys.executable, claude] if claude.endswith(".py") else [claude]  # .py: a stand-in, for tests
         cmd = [*prefix, "-p", build_prompt(issue, py), "--permission-mode", "dontAsk", "--allowedTools", *allowed,
-               "--disallowedTools", "Bash(git push:*)", "Bash(git merge:*)", "WebFetch", "WebSearch",
+               "--disallowedTools", "Bash(git push:*)", "Bash(git merge:*)", "PowerShell(git push:*)",
+               "PowerShell(git merge:*)", "WebFetch", "WebSearch",
                "--strict-mcp-config", "--no-session-persistence"]
         log = LOG_DIR / f"{branch.replace('/', '-')}.log"
         try:
             with log.open("w", encoding="utf-8") as f:
-                code = subprocess.call(cmd, cwd=wt, stdout=f, stderr=subprocess.STDOUT, timeout=SESSION_TIMEOUT_S)
+                code = subprocess.call(cmd, cwd=wt, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
+                                       timeout=SESSION_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             code = "timeout"
+        if git("status", "--porcelain", cwd=wt, check=False):  # the session left changes uncommitted
+            git("add", "-A", cwd=wt, check=False)
+            git("-c", "user.name=APEX evolution fixer", "-c", "user.email=apex-fixer@localhost", "commit", "-q", "-m",
+                f"Automated fix attempt for check '{issue['check']}' (committed by the fixer)", cwd=wt, check=False)
         ok, reasons, facts = (validator or validate)(wt, base_sha, issue["check"], py)
         notes = (wt / "FIX_NOTES.md").read_text(encoding="utf-8")[:2000] if (wt / "FIX_NOTES.md").exists() else ""
         status = "ready for review" if ok else "failed validation"

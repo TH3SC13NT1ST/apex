@@ -17,7 +17,9 @@ APEX is smarter today: the first cycles found nothing that beats the market pric
 | From the dashboard | Evolution Engine page, **Run research cycle** (local server only, from this computer, at most once an hour). |
 | From a terminal | `.venv\Scripts\python src\evolve.py run --manual` (add `--offline` to skip the paper search). |
 | Status | `python src\evolve.py status`, `python src\evolve.py verify` (ledger tamper check), `python src\evolve.py diagnose`. |
-| Approve / reject / roll back | `python src\evolve.py approve <request-id> --by Collin`, `reject <id> --by Collin --reason "..."`, `rollback --by Collin [--to model_id]`. |
+| Approve / reject / roll back | `python src\evolve.py approve <request-id> --by Collin`, `reject <id> --by Collin --reason "..."`, `rollback --by Collin [--to model_id] [--problem <problem-id>]`. |
+| Automated fixes | `python src\evolve.py fix` (after the scheduled cycle), `--dry-run` to preview. |
+| More history | `python src\evolve.py fetch-history [--max N]`. |
 
 A cycle takes about a minute (most of it is the polite paper search). Logs: `logs\evolution.log`.
 Reports: `data\evolution\reports\<cycle>.md` and the dashboard's Weekly report tab.
@@ -73,7 +75,7 @@ unblocks each (more forward data, more forecasting problems, an approved depende
 
 ## Integrity rules (enforced in code)
 
-- **Locked CPI holdout.** Rows from events closing on or after 2025-09-01 are dropped as they are read and
+- **Locked holdout.** For every problem, rows from events closing on or after 2025-09-01 are dropped as they are read and
   `guard.assert_no_holdout` raises if any reach a model. There is no unlock switch.
 - **Forward data** starts 2026-12-18 and is only scored for models frozen before the quote was recorded.
 - **Ledger.** `data/evolution/ledger/*.jsonl`, append-only, SHA-256 hash-chained per stream. Editing or
@@ -87,18 +89,49 @@ unblocks each (more forward data, more forecasting problems, an approved depende
   dashboard; per-cycle Holm; FDR for mistake segments (about 7% of weeks will flag a spurious segment on
   perfectly calibrated data, which is why a flagged segment only creates an idea, never a model change).
 
-## Automated fixes (phase 2, needs approval)
+## More forecasting problems (phase 2)
 
-Today a failed check becomes an issue (open until a later check passes) and a ranked idea with the
-evidence. The proposed next step is a weekly Claude Code session that takes open issues, reproduces each
-in a git worktree, writes the fix and a regression test, runs the suite and opens a draft PR for review.
-That runs code generation on this machine on a schedule, so it waits for Collin's go-ahead.
+Besides headline CPI, the engine now models core CPI (KXCPICORE), nonfarm payrolls (KXPAYROLLS), the
+unemployment rate (KXU3) and the Fed funds target (KXFED) bracket markets. Each problem has its own
+champion (the market mid to start), leaderboard, mistake analysis, idea list, dev gate and forward gate.
+A problem with fewer than 14 development months is listed as "not modeled yet" with the reason.
+
+Their development data comes from Kalshi's free historical candles (`src/evolution/history.py`): for each
+settled market, the hourly bid/ask candle that **ended** by 24 hours and by 1 hour before the close, the
+same point-in-time rule as the CPI data. Files go to `data/raw/kalshi/candles/` and are never overwritten.
+Markets in the locked holdout (closing on or after 2025-09-01) are skipped before any request, so their
+prices are not even downloaded. `python src\evolve.py fetch-history` resumes the download; the weekly task
+runs it with a 300-request cap. These problems only have market features (price, spread, horizon) for now,
+so models that need the CPI nowcast are not run on them.
+
+## Automated fixes (phase 2)
+
+After each scheduled cycle, `python src\evolve.py fix` (`src/evolution/fixer.py`) looks at the checks that
+**failed** in that cycle. For each fixable one (tests, predictions, fees, leakage, holdout, secrets, data;
+never the ledger), at most 2 a week and each at most once every 7 days, it:
+
+1. creates a git worktree on a new branch `evolution-fix/<check>-<date>` (outside the repo, in
+   `..\apex-worktrees\`), so the working copy the scheduled tasks use is never touched;
+2. runs a headless Claude Code session there with a fixed prompt: reproduce, find the root cause, make the
+   smallest fix, add a regression test, write `FIX_NOTES.md`, commit. If the cause is the data or the
+   exchange rather than the code, it must explain that instead of changing logic to hide it. The session
+   can only read and edit files, run the tests and make local commits: no push, merge, web access or
+   other tools, a 30-minute limit, and no saved session;
+3. validates the branch itself, not trusting the session: at least one commit, nothing under `data/`,
+   `web/public/data/`, `.github/`, `scripts/` or `.env` touched, a test added whenever code changed, the
+   full test suite passing, the original check no longer failing (re-run on the real data with the
+   branch's code), and the secrets scan clean;
+4. only if all of that passes, pushes the branch and records a compare link. It never opens or merges a
+   pull request into a working branch: Collin reviews and merges.
+
+Every attempt, including failed ones, is recorded in the ledger (`approvals`, type `fix`) and shown on the
+dashboard's Diagnostics tab. `python src\evolve.py fix --dry-run` shows what it would do and the prompt.
 
 ## Roadmap
 
 1. Forward data: score the champion and frozen candidates as CPI markets settle (automatic).
-2. More problems: payrolls, unemployment and Fed markets from the same free Kalshi API (more independent
-   observations per month; needed before any heavier model is fair).
+2. Done in phase 2: core CPI, payrolls, unemployment and Fed markets. Next: problem-specific point-in-time
+   features (consensus forecasts, claims data) and the multi-outcome Fed decision markets.
 3. Point-in-time macro data (ALFRED vintages, Treasury breakevens), each evaluated for licence and leakage.
 4. Online recalibration from settled forward data; conformal intervals for the CPI print.
 5. Gradient boosting once there are about 2,000 forward contracts; deep models only far beyond that.
