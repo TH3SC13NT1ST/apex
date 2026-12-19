@@ -18,6 +18,15 @@ export type Idea = { id: string; rank: number; title: string; source: string; ra
 export type ForwardEntry = { model_id: string; frozen_at: string; rows: number; events: number; needed: { events: number; rows: number }; state: string };
 export type DataQuality = { source: string; rows: number; hours_since_update: number | null; valid_share: number | null; run_success_share: number | null; checks_passed: number; checks_total: number };
 
+export type ProblemSummary = {
+  name: string; series: string; champion: string; data_fingerprint: string;
+  dev: { rows: number; events: number; first_month?: string; last_month?: string; yes_rate?: number };
+  forward_rows: number; leaderboard: BoardRow[]; patterns: Pattern[]; forward_champion: { n: number; brier?: number };
+  dev_results: string[]; forward: ForwardEntry[];
+};
+
+export type Fix = { id: string; check: string; status: string; branch: string; compare_url?: string | null; summary?: string; tests?: string; recorded_at: string; issue: string };
+
 export type Latest = {
   id: string; trigger: string; started_at: string; seconds: number; data_fingerprint: string;
   dev: { rows: number; events: number; first_month?: string; last_month?: string; yes_rate?: number };
@@ -28,10 +37,11 @@ export type Latest = {
   ideas: Idea[]; selected: string[]; queued: string[]; forward: ForwardEntry[];
   learned: string[]; weaknesses: string[]; plan: string[]; trials_all_time: number;
   steps: { step: string; ok: boolean; seconds: number; error?: string }[];
+  problems?: Record<string, ProblemSummary>; skipped_problems?: Record<string, string>;
 };
 
 export type Experiment = {
-  id: string; cycle: string; model_id: string; data: string; champion: string; verdict: string; outcome: string;
+  id: string; cycle: string; problem?: string; model_id: string; data: string; champion: string; verdict: string; outcome: string;
   hypothesis?: string; success_rule?: string; registered_at?: string; completed_at?: string;
   brier_diff?: number | null; brier_ci?: [number, number] | null; p?: number | null; holm?: boolean | null; family_size?: number | null;
   n?: number | null; events?: number | null;
@@ -47,7 +57,8 @@ export type Knowledge = { id: string; kind: string; title: string; authors?: str
 
 export type EvolutionFile = {
   generated_at: string | null; problem: string; champion: string;
-  champion_history: { model_id: string; previous: string; via: string; decided_by: string; recorded_at: string }[];
+  champions?: Record<string, string>; problem_names?: Record<string, string>; fixes?: Fix[];
+  champion_history: { problem?: string; model_id: string; previous: string; via: string; decided_by: string; recorded_at: string }[];
   schedule: { weekday: string; time: string; timezone: string; next_run: string | null };
   latest: Latest | null;
   history: { cycle: string; at: string; champion: string; champion_brier: number | null; champion_log_loss: number | null; champion_ece: number | null; champion_accuracy: number | null; best_challenger: string | null; best_challenger_brier: number | null; experiments: number; passed: number; new_mistakes: number; forward_rows: number; diag_fail: number; diag_warn: number; seconds: number }[];

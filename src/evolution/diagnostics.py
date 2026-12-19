@@ -45,10 +45,14 @@ def ledger_integrity(led: Ledger):
     return "ok", f"{sum(r['records'] for r in v.values())} records, every chain intact", v
 
 
-def holdout_guard(dev: list[dict]):
-    guard.assert_no_holdout(dev)
-    latest = max(r["close_time"] for r in dev) if dev else None
-    return "ok", f"{len(dev)} dev rows, newest closes {latest[:10] if latest else '-'}, before the {guard.HOLDOUT_START.date()} holdout", {}
+def holdout_guard(dev: list[dict], others: dict[str, list[dict]] | None = None):
+    sets = {"kalshi_cpi_brackets": dev, **(others or {})}
+    ev = {}
+    for name, rows in sets.items():
+        guard.assert_no_holdout(rows)
+        ev[name] = {"rows": len(rows), "newest_close": max(r["close_time"] for r in rows)[:10] if rows else None}
+    n = sum(v["rows"] for v in ev.values())
+    return "ok", f"{n} dev rows across {len(sets)} problems, all closing before the {guard.HOLDOUT_START.date()} holdout", ev
 
 
 def leakage_canary(dev: list[dict]):
@@ -207,11 +211,11 @@ def test_suite():
 
 
 def run_all(led: Ledger, dev: list[dict], con, board: dict, leaderboard: list[dict], champ_fwd: list[dict],
-            champion: str, now: datetime | None = None) -> list[dict]:
+            champion: str, now: datetime | None = None, other_rows: dict[str, list[dict]] | None = None) -> list[dict]:
     now = now or datetime.now(timezone.utc)
     return [
         check("ledger", "Audit ledger integrity (tamper check)", lambda: ledger_integrity(led)),
-        check("holdout", "Locked CPI holdout untouched", lambda: holdout_guard(dev)),
+        check("holdout", "Locked holdouts untouched (every problem)", lambda: holdout_guard(dev, other_rows)),
         check("leakage", "Look-ahead / leakage canary", lambda: leakage_canary(dev)),
         check("overfit", "Overfitting: in-sample vs walk-forward gap", lambda: overfitting(dev, leaderboard, board)),
         check("predictions", "Invalid predictions", lambda: invalid_predictions(board)),

@@ -17,9 +17,12 @@ from evolution.models import ZOO
 
 BACKLOG = [
     # id, title, rationale, impact, evidence, feasibility, status, link
-    ("expand_problems", "Add payrolls, unemployment and Fed-decision markets as new forecasting problems",
-     "More independent problems = more observations per month; the same free Kalshi API already used for CPI.",
-     0.8, 0.6, 0.6, "needs code: archive fetch + dataset builder", "https://docs.kalshi.com"),
+    ("problem_features", "Point-in-time features for payrolls, unemployment and Fed problems",
+     "Those problems start market-only; consensus forecasts, claims data or futures-implied rates could add signal.",
+     0.6, 0.4, 0.4, "needs code + a validated point-in-time source", ""),
+    ("fed_decision", "Add Fed-decision (hold/cut/hike) markets as a multi-outcome problem",
+     "Different structure (one event, mutually exclusive outcomes); needs a multi-class scoring path.",
+     0.4, 0.4, 0.4, "needs code", "https://docs.kalshi.com"),
     ("alfred_vintages", "Point-in-time macro features from ALFRED vintages",
      "Real-time data vintages remove look-ahead from revised series; needed before any macro feature model.",
      0.6, 0.5, 0.4, "needs approval: free API key requires an account", "https://alfred.stlouisfed.org"),
@@ -74,8 +77,11 @@ def _rationale(description: str, segments: list[str] | None, wf: float | None, c
 
 
 def generate(led: Ledger, champion: str, data_fp: str, patterns: list[dict], diag: list[dict],
-             leaderboard: list[dict]) -> list[dict]:
+             leaderboard: list[dict], problem: str = arena.PROBLEM, problem_name: str = "CPI",
+             backlog: bool = True, model_ids: list[str] | None = None) -> list[dict]:
+    """Ideas for one forecasting problem. Diagnostics and the backlog are added once (backlog=True)."""
     ideas = []
+    tag = "" if problem == arena.PROBLEM else f"{problem}:"
     learnable = [p for p in patterns if p["verdict"].startswith("learnable")]
     boosted = {}
     for p in learnable:
@@ -85,20 +91,21 @@ def generate(led: Ledger, champion: str, data_fp: str, patterns: list[dict], dia
     board = {r["model_id"]: r for r in leaderboard}
     champ_brier = board.get(champion, {}).get("brier")
     for mid, m in ZOO.items():
-        if mid == champion or m.family in ("baseline",):
+        if mid == champion or m.family in ("baseline",) or (model_ids is not None and mid not in model_ids):
             continue
-        prior = arena.already_tested(led, mid, champion, data_fp)
+        prior = arena.already_tested(led, mid, champion, data_fp, problem)
         wf = board.get(mid, {}).get("brier")
         gap = (champ_brier - wf) if (champ_brier is not None and wf is not None) else 0.0
         evidence = 0.7 if mid in boosted else 0.35
         impact = min(1.0, max(0.1, 0.4 + gap * 40))
         ideas.append({
-            "id": f"test:{mid}", "source": "mistakes" if mid in boosted else "zoo", "title": f"Test {m.name} against the champion",
+            "id": f"test:{tag}{mid}", "problem": problem, "source": "mistakes" if mid in boosted else "zoo",
+            "title": f"{problem_name}: test {m.name} against the champion",
             "rationale": _rationale(m.description, boosted.get(mid), wf, champ_brier),
             "impact": impact, "evidence": evidence, "feasibility": 1.0, "runnable": prior is None, "model_id": mid,
             "status": ("already tested on this data: " + prior["verdict"]) if prior else "ready to run",
             "previous_result": prior["id"] if prior else None})
-    for d in diag:
+    for d in (diag if backlog else []):
         if d["status"] in ("fail", "warn"):
             ideas.append({"id": f"fix:{d['id']}", "source": "diagnostics", "title": f"Investigate: {d['name']}",
                           "rationale": d["detail"], "impact": 0.7 if d["status"] == "fail" else 0.4, "evidence": 0.9,
@@ -106,13 +113,13 @@ def generate(led: Ledger, champion: str, data_fp: str, patterns: list[dict], dia
     for p in learnable:
         if not any(p["segment"].split()[0] == k for k in PATTERN_TO_MODELS):
             continue
-        ideas.append({"id": f"pattern:{p['segment']}", "source": "mistakes",
-                      "title": f"Targeted fix for miscalibrated segment '{p['segment']}'",
+        ideas.append({"id": f"pattern:{tag}{p['segment']}", "problem": problem, "source": "mistakes",
+                      "title": f"{problem_name}: targeted fix for miscalibrated segment '{p['segment']}'",
                       "rationale": f"Stated YES {p['stated_yes']:.1%} vs realized {p['realized_yes']:.1%} over "
                                    f"{p['n']} contracts (z = {p['z']:.2f}).",
                       "impact": 0.6, "evidence": 0.8, "feasibility": 0.5, "runnable": False,
                       "status": "covered by recalibration challengers; segment-specific model needs code"})
-    for bid, title, why, imp, ev, fe, status, link in BACKLOG:
+    for bid, title, why, imp, ev, fe, status, link in (BACKLOG if backlog else []):
         ideas.append({"id": f"backlog:{bid}", "source": "backlog", "title": title, "rationale": why, "impact": imp,
                       "evidence": ev, "feasibility": fe, "runnable": False, "status": status, "link": link})
     for i in ideas:
@@ -123,6 +130,14 @@ def generate(led: Ledger, champion: str, data_fp: str, patterns: list[dict], dia
     return ideas
 
 
-def select(ideas: list[dict], limit: int) -> list[str]:
-    """The highest-scoring runnable ideas, up to the cycle's experiment limit."""
-    return [i["model_id"] for i in ideas if i.get("runnable") and i.get("model_id")][:limit]
+def select(ideas: list[dict], limit: int, problem: str | None = None) -> list[str]:
+    """The highest-scoring runnable ideas (for one problem, if given), up to the experiment limit."""
+    return [i["model_id"] for i in ideas if i.get("runnable") and i.get("model_id")
+            and (problem is None or i.get("problem", arena.PROBLEM) == problem)][:limit]
+
+
+def rank(ideas: list[dict]) -> list[dict]:
+    ideas.sort(key=lambda i: -i["score"])
+    for r, i in enumerate(ideas, 1):
+        i["rank"] = r
+    return ideas

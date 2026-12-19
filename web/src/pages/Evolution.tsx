@@ -6,7 +6,7 @@ import { TimeChart, type Line } from "../components/TimeChart";
 import { ago, date, dateTime, num, pct, signedCents } from "../lib/format";
 import type { ServerStatus } from "../lib/api";
 import type { AllData } from "../lib/types";
-import type { BoardRow, EvolutionFile, Experiment, Knowledge } from "../lib/evolution";
+import type { BoardRow, EvolutionFile, Experiment, Knowledge, ProblemSummary } from "../lib/evolution";
 
 const TABS = [
   { id: "overview", label: "Overview" },
@@ -63,6 +63,22 @@ export function EvolutionPage({ data, tab, server, onRun }: { data: AllData; tab
   );
 }
 
+const CPI = "kalshi_cpi_brackets";
+
+/** Every modeled problem in the last cycle (older cycles only had headline CPI). */
+function problemsOf(ev: EvolutionFile): Record<string, ProblemSummary> {
+  const L = ev.latest!;
+  if (L.problems && Object.keys(L.problems).length) return L.problems;
+  return { [CPI]: { name: "CPI, headline m/m", series: "KXCPI", champion: ev.champion, data_fingerprint: L.data_fingerprint, dev: L.dev,
+    forward_rows: L.forward_rows, leaderboard: L.leaderboard, patterns: L.patterns, forward_champion: L.forward_champion, dev_results: [], forward: L.forward } };
+}
+
+function ProblemPicker({ ev, value, onChange }: { ev: EvolutionFile; value: string; onChange: (v: string) => void }) {
+  const P = problemsOf(ev);
+  if (Object.keys(P).length < 2) return null;
+  return <Seg value={value} onChange={onChange} label="Problem" options={Object.entries(P).map(([id, p]) => ({ value: id, label: p.name }))} />;
+}
+
 function champRow(ev: EvolutionFile): BoardRow | undefined {
   return ev.latest?.leaderboard.find((r) => r.model_id === ev.champion);
 }
@@ -89,7 +105,7 @@ function Overview({ ev }: { ev: EvolutionFile }) {
   return (
     <>
       <div className="metric-strip">
-        <Metric label="Champion" value={<span style={{ fontSize: 17 }}>{champ?.name ?? ev.champion}</span>} note={`Brier ${f4(champ?.brier)} on ${champ?.n ?? 0} dev contracts`} icon={<Trophy size={14} />} />
+        <Metric label="Champion (headline CPI)" value={<span style={{ fontSize: 17 }}>{champ?.name ?? ev.champion}</span>} note={`Brier ${f4(champ?.brier)} on ${champ?.n ?? 0} dev contracts`} icon={<Trophy size={14} />} />
         <Metric label="Experiments (all time)" value={ev.trials_all_time} note={`${passedDev} passed dev · ${validated} validated · failures kept`} icon={<FlaskConical size={14} />} />
         <Metric label="Mistakes on file" value={ev.mistakes.total} note={`${ev.mistakes.confident_misses} confident misses`} icon={<Bug size={14} />} />
         <Metric label="Papers" value={ev.knowledge_stats.papers_summarized} note={`summarized · ${ev.knowledge_stats.papers_retrieved_unread} retrieved, not yet read`} icon={<BookOpen size={14} />} />
@@ -142,7 +158,31 @@ function Overview({ ev }: { ev: EvolutionFile }) {
             ]} />
         </Card>
       </div>
+      <ProblemsCard ev={ev} />
     </>
+  );
+}
+
+function ProblemsCard({ ev }: { ev: EvolutionFile }) {
+  const P = problemsOf(ev);
+  const skipped = Object.entries(ev.latest!.skipped_problems ?? {});
+  const rows = Object.entries(P).map(([id, p]) => {
+    const champ = p.leaderboard.find((r) => r.model_id === p.champion);
+    const best = p.leaderboard.filter((r) => r.model_id !== p.champion && r.brier !== null).sort((a, b) => a.brier! - b.brier!)[0];
+    const exps = ev.experiments.filter((e) => (e.problem ?? CPI) === id && e.cycle === ev.latest!.id);
+    return { id, p, champ, best, exps };
+  });
+  return (
+    <Card title="Forecasting problems" sub="each has its own champion, experiments and gates; all share the locked holdout (events closing on or after 2025-09-01)" flush>
+      <Table rows={rows} rowKey={(r) => r.id} cols={[
+        { key: "n", label: "Problem", primary: true, render: (r) => <><div className="cell-main">{r.p.name}</div><div className="cell-sub">{r.p.series} · {r.p.dev.events} releases, {r.p.dev.first_month} to {r.p.dev.last_month}</div></> },
+        { key: "c", label: "Champion (Brier)", render: (r) => <>{r.champ?.name ?? r.p.champion} <span className="faint">{f4(r.champ?.brier)}</span></> },
+        { key: "b", label: "Best challenger (Brier)", render: (r) => r.best ? <>{r.best.name} <span className="faint">{f4(r.best.brier)}</span></> : "—" },
+        { key: "e", label: "Tested this cycle", num: true, render: (r) => `${r.exps.length} (${r.exps.filter((e) => e.outcome === "candidate").length} passed)` },
+        { key: "f", label: "Forward rows", num: true, render: (r) => r.p.forward_rows },
+      ]} />
+      {skipped.length > 0 && <div className="small muted" style={{ padding: "8px 14px" }}>Not modeled yet: {skipped.map(([id, why]) => `${ev.problem_names?.[id] ?? id} (${why})`).join("; ")}.</div>}
+    </Card>
   );
 }
 
@@ -168,10 +208,16 @@ function CoverageTable({ rows }: { rows: BoardRow[] }) {
 }
 
 function Models({ ev }: { ev: EvolutionFile }) {
-  const L = ev.latest!;
+  const [pid, setPid] = useState(CPI);
+  const P = problemsOf(ev);
+  const prob = P[pid] ?? P[CPI] ?? Object.values(P)[0];
+  const L = { ...prob, leaderboard: prob.leaderboard };
+  const champion = prob.champion;
   const pending = ev.approvals.filter((a) => a.status === "pending");
+  const history = ev.champion_history.filter((h) => (h.problem ?? CPI) === pid);
   return (
     <>
+      <ProblemPicker ev={ev} value={pid} onChange={setPid} />
       {pending.length > 0 && (
         <Banner tone="info">
           <b>{pending.length} promotion(s) await your decision.</b> Approve with <code>python src/evolve.py approve &lt;id&gt; --by Collin</code>, or reject with <code>reject &lt;id&gt; --by Collin --reason "…"</code>.
@@ -181,7 +227,7 @@ function Models({ ev }: { ev: EvolutionFile }) {
       <Card title="Leaderboard" sub={`walk-forward on ${L.dev.rows} dev contracts, ${L.dev.first_month} to ${L.dev.last_month}; holdout locked`} flush>
         <Table rows={L.leaderboard} rowKey={(r) => r.model_id} initialSort={{ key: "b" }}
           cols={[
-            { key: "m", label: "Model", primary: true, sort: (r) => r.name, render: (r) => <><div className="cell-main">{r.name}{r.model_id === ev.champion && <> <Status status="accent" label="champion" /></>}</div><div className="cell-sub">{r.model_id} · {r.family} · {r.complexity} fitted params</div></> },
+            { key: "m", label: "Model", primary: true, sort: (r) => r.name, render: (r) => <><div className="cell-main">{r.name}{r.model_id === champion && <> <Status status="accent" label="champion" /></>}</div><div className="cell-sub">{r.model_id} · {r.family} · {r.complexity} fitted params</div></> },
             { key: "b", label: "Brier", num: true, sort: (r) => r.brier, render: (r) => f4(r.brier) },
             { key: "l", label: "Log loss", num: true, sort: (r) => r.log_loss, render: (r) => f4(r.log_loss) },
             { key: "e", label: "ECE", num: true, sort: (r) => r.ece, render: (r) => num(r.ece, 3) },
@@ -204,12 +250,12 @@ function Models({ ev }: { ev: EvolutionFile }) {
         </Card>
         <Card title="Model version history" sub="champion changes and rollbacks (append-only)">
           <div className="stack-sm small">
-            <div>Current champion: <b>{ev.champion}</b></div>
-            {ev.champion_history.length ? ev.champion_history.map((h) => (
+            <div>Current champion: <b>{champion}</b></div>
+            {history.length ? history.map((h) => (
               <div key={h.recorded_at}>{dateTime(h.recorded_at)}: {h.previous} → <b>{h.model_id}</b> ({h.via}, by {h.decided_by})</div>
             )) : <div className="muted">No changes yet: the market price has been the champion since the engine started.</div>}
             {ev.models.length > 0 && <div className="muted">Registered versions: {ev.models.map((m) => `${m.id} (${m.status})`).join(", ")}</div>}
-            <div className="muted">Roll back any time: <code>python src/evolve.py rollback --by Collin [--to model_id]</code></div>
+            <div className="muted">Roll back any time: <code>python src/evolve.py rollback --by Collin --problem {pid} [--to model_id]</code></div>
           </div>
         </Card>
       </div>
@@ -225,7 +271,7 @@ function Experiments({ ev }: { ev: EvolutionFile }) {
         <Table rows={ev.experiments} rowKey={(e) => e.id} onRow={setSel} selected={sel?.id ?? null}
           search={(e) => `${e.model_id} ${e.verdict} ${e.cycle} ${e.data}`}
           cols={[
-            { key: "m", label: "Experiment", primary: true, render: (e) => <><div className="cell-main">{e.model_id}</div><div className="cell-sub">{e.cycle} · {e.data} · vs {e.champion}</div></> },
+            { key: "m", label: "Experiment", primary: true, render: (e) => <><div className="cell-main">{e.model_id}</div><div className="cell-sub">{ev.problem_names?.[e.problem ?? CPI] ?? "CPI"} · {e.cycle} · {e.data} · vs {e.champion}</div></> },
             { key: "d", label: "Brier diff (95% CI)", num: true, sort: (e) => e.brier_diff ?? null, render: (e) => e.brier_diff == null ? "—" : `${e.brier_diff > 0 ? "+" : ""}${e.brier_diff.toFixed(4)} (${e.brier_ci?.map((v) => v.toFixed(3)).join(" to ")})` },
             { key: "p", label: "p (one-sided)", num: true, sort: (e) => e.p ?? null, render: (e) => num(e.p, 3) },
             { key: "h", label: "Holm", render: (e) => e.holm == null ? "—" : e.holm ? `significant of ${e.family_size}` : `no (of ${e.family_size})` },
@@ -256,14 +302,16 @@ function Experiments({ ev }: { ev: EvolutionFile }) {
 
 function Mistakes({ ev }: { ev: EvolutionFile }) {
   const m = ev.mistakes;
-  const L = ev.latest!;
+  const [pid, setPid] = useState(CPI);
+  const P = problemsOf(ev);
+  const L = P[pid] ?? P[CPI] ?? Object.values(P)[0];
   return (
     <>
       <div className="grid cols-2">
         <Card title="Mistakes by cause" sub={`${m.total} records`}>
           <Bars items={Object.entries(m.by_cause).map(([label, value]) => ({ label, value }))} format={(v) => String(Math.round(v))} ariaLabel="Mistakes by cause" />
         </Card>
-        <Card title="Learnable pattern or ordinary uncertainty?" sub="champion's stated vs realized YES rate by segment">
+        <Card title="Learnable pattern or ordinary uncertainty?" sub="champion's stated vs realized YES rate by segment" right={<ProblemPicker ev={ev} value={pid} onChange={setPid} />}>
           <Table rows={L.patterns} rowKey={(p) => p.segment} cols={[
             { key: "s", label: "Segment", primary: true, render: (p) => p.segment },
             { key: "n", label: "n", num: true, render: (p) => p.n },
@@ -346,6 +394,15 @@ function Diagnostics({ ev }: { ev: EvolutionFile }) {
           ]} />
         </Card>
       </div>
+      <Card title="Automated fixes" sub="a failed, fixable check gets its own branch with a fix and a regression test; nothing is merged without your review" flush>
+        <Table rows={ev.fixes ?? []} rowKey={(f) => f.id} empty="No fix attempted yet: no fixable check has failed since automated fixes started." cols={[
+          { key: "c", label: "Check", primary: true, render: (f) => <><div className="cell-main">{f.check}</div><div className="cell-sub">{f.issue}</div></> },
+          { key: "b", label: "Branch", render: (f) => f.compare_url ? <a href={f.compare_url} target="_blank" rel="noreferrer">{f.branch}</a> : <code className="small">{f.branch}</code> },
+          { key: "s", label: "Status", render: (f) => <Status status={f.status.startsWith("ready") || f.status.startsWith("validated") ? "good" : f.status.startsWith("failed") ? "bad" : "none"} label={f.status} /> },
+          { key: "n", label: "What it found", render: (f) => <span className="small">{f.summary || f.tests || "—"}</span> },
+          { key: "t", label: "When", render: (f) => date(f.recorded_at) },
+        ]} />
+      </Card>
       <Card title="Cycle steps" sub={L.id}>
         <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
           {L.steps.map((s) => <Status key={s.step} status={s.ok ? "good" : "bad"} label={`${s.step} · ${num(s.seconds, 1)} s`} title={s.error} />)}

@@ -49,12 +49,12 @@ def spec_hash(model_id: str) -> str:
 
 # ---------- the champion ----------
 
-def champion_history(led: Ledger) -> list[dict]:
-    return [r for r in led.read("approvals") if r.get("type") == "champion_change" and r.get("problem") == PROBLEM]
+def champion_history(led: Ledger, problem: str = PROBLEM) -> list[dict]:
+    return [r for r in led.read("approvals") if r.get("type") == "champion_change" and r.get("problem") == problem]
 
 
-def current_champion(led: Ledger) -> str:
-    h = champion_history(led)
+def current_champion(led: Ledger, problem: str = PROBLEM) -> str:
+    h = champion_history(led, problem)
     return h[-1]["model_id"] if h else CHAMPION_DEFAULT
 
 
@@ -184,13 +184,13 @@ def leaderboard(rows: list[dict], model_ids: list[str], budget: guard.Budget | N
 
 
 def dev_gate(led: Ledger, cycle_id: str, rows: list[dict], challengers: list[str], champion: str,
-             board: dict, data_fp: str, hypotheses: dict[str, str], n_boot: int) -> list[dict]:
+             board: dict, data_fp: str, hypotheses: dict[str, str], n_boot: int, problem: str = PROBLEM) -> list[dict]:
     """Pre-register, test and record each challenger against the champion. Returns the results."""
     results = []
     for mid in challengers:
-        exp_id = f"{cycle_id}:{mid}"
+        exp_id = f"{cycle_id}:{mid}" if problem == PROBLEM else f"{cycle_id}:{problem}:{mid}"
         led.append("experiments", {
-            "id": exp_id, "status": "registered", "cycle": cycle_id, "problem": PROBLEM, "model_id": mid,
+            "id": exp_id, "status": "registered", "cycle": cycle_id, "problem": problem, "model_id": mid,
             "spec_hash": spec_hash(mid), "champion": champion, "data": "dev walk-forward", "data_fingerprint": data_fp,
             "hypothesis": hypotheses.get(mid, f"{ZOO[mid].name} has a lower Brier score than {champion}"),
             "primary_metric": "Brier score (paired, events resampled)",
@@ -218,22 +218,24 @@ def dev_gate(led: Ledger, cycle_id: str, rows: list[dict], challengers: list[str
             else:
                 verdict, status = "promising: frozen for forward confirmation", "candidate"
         rec = led.append("experiments", {
-            "id": r["id"], "status": "completed", "cycle": r["id"].split(":")[0], "problem": PROBLEM,
+            "id": r["id"], "status": "completed", "cycle": r["id"].split(":")[0], "problem": problem,
             "model_id": r["model_id"], "champion": champion, "data": "dev walk-forward", "data_fingerprint": data_fp,
             "verdict": verdict, "outcome": status, "comparison": c, "holm_significant": r.get("holm_significant"),
             "deteriorations": bad, "family_size": len(testable)})
         out.append(rec)
         if status == "candidate":
             fit_frozen(ZOO[r["model_id"]], rows)  # proves it fits on the full dev set
-            led.append("models", {"id": r["model_id"], "problem": PROBLEM, "status": "candidate",
+            led.append("models", {"id": f"{problem}/{r['model_id']}", "model_id": r["model_id"], "problem": problem,
+                                  "status": "candidate",
                                   "frozen_at": now_iso(), "spec_hash": spec_hash(r["model_id"]),
                                   "trained_on": f"dev rows {data_fp}", "experiment": r["id"]})
     return out
 
 
-def already_tested(led: Ledger, model_id: str, champion: str, data_fp: str) -> dict | None:
+def already_tested(led: Ledger, model_id: str, champion: str, data_fp: str, problem: str = PROBLEM) -> dict | None:
     for e in reversed(led.read("experiments")):
         if (e.get("status") == "completed" and e.get("model_id") == model_id and e.get("champion") == champion
+                and e.get("problem", PROBLEM) == problem
                 and e.get("data_fingerprint") == data_fp and e.get("data") == "dev walk-forward"):
             return e
     return None
@@ -256,12 +258,14 @@ def forward_preds(model_id: str, dev: list[dict], fwd: list[dict], frozen_at: st
             for r, pi, ui in zip(rows, p, u)]
 
 
-def forward_gate(led: Ledger, cycle_id: str, dev: list[dict], fwd: list[dict], champion: str, n_boot: int) -> list[dict]:
+def forward_gate(led: Ledger, cycle_id: str, dev: list[dict], fwd: list[dict], champion: str, n_boot: int,
+                 problem: str = PROBLEM) -> list[dict]:
     out = []
     models = led.latest("models")
-    for mid, rec in models.items():
-        if rec.get("status") != "candidate" or rec.get("problem") != PROBLEM:
+    for key, rec in models.items():
+        if rec.get("status") != "candidate" or rec.get("problem") != problem:
             continue
+        mid = rec.get("model_id", key)
         chal = forward_preds(mid, dev, fwd, rec["frozen_at"])
         champ = forward_preds(champion, dev, fwd, rec["frozen_at"])
         events = len({r["event_ticker"] for r in chal})
@@ -275,8 +279,8 @@ def forward_gate(led: Ledger, cycle_id: str, dev: list[dict], fwd: list[dict], c
             bad = deteriorations(c) if not c.get("insufficient") else ["too few comparable rows"]
             if not c.get("insufficient") and c["brier"]["ci"][1] < 0 and not bad:
                 entry["state"] = "validated: awaiting approval"
-                req = f"promote:{mid}:{cycle_id}"
-                led.append_once("approvals", {"id": req, "type": "request", "problem": PROBLEM, "model_id": mid,
+                req = f"promote:{problem}:{mid}:{cycle_id}"
+                led.append_once("approvals", {"id": req, "type": "request", "problem": problem, "model_id": mid,
                                               "replaces": champion, "status": "pending", "evidence": c}, "id")
                 led.append("models", {**{k: v for k, v in rec.items() if k not in ("hash", "prev", "recorded_at")},
                                       "status": "validated"})
@@ -286,8 +290,8 @@ def forward_gate(led: Ledger, cycle_id: str, dev: list[dict], fwd: list[dict], c
                                       "status": "retired", "reason": entry["state"]})
             else:
                 entry["state"] = "inconclusive so far: " + ("; ".join(bad) if bad else "interval includes zero")
-        led.append("experiments", {"id": f"{cycle_id}:forward:{mid}", "status": "completed", "cycle": cycle_id,
-                                   "problem": PROBLEM, "model_id": mid, "champion": champion,
+        led.append("experiments", {"id": f"{cycle_id}:forward:{problem}:{mid}", "status": "completed", "cycle": cycle_id,
+                                   "problem": problem, "model_id": mid, "champion": champion,
                                    "data": "forward (recorded after freeze)", "verdict": entry["state"],
                                    "outcome": entry["state"].split(":")[0], "comparison": entry.get("comparison"),
                                    "rows": entry["rows"], "events": events})
@@ -304,10 +308,11 @@ def promote(led: Ledger, request_id: str, approver: str) -> dict:
         raise ValueError(f"no approval request {request_id!r}")
     if req.get("status") != "pending":
         raise ValueError(f"request {request_id} is {req.get('status')}, not pending")
-    prev = current_champion(led)
+    problem = req.get("problem", PROBLEM)
+    prev = current_champion(led, problem)
     led.append("approvals", {**{k: v for k, v in req.items() if k not in ("hash", "prev", "recorded_at")},
                              "status": "approved", "decided_by": approver})
-    rec = led.append("approvals", {"id": f"champion:{now_iso()}", "type": "champion_change", "problem": PROBLEM,
+    rec = led.append("approvals", {"id": f"champion:{problem}:{now_iso()}", "type": "champion_change", "problem": problem,
                                    "model_id": req["model_id"], "previous": prev, "via": request_id,
                                    "decided_by": approver})
     led.audit(approver, "promote", {"request": request_id, "model": req["model_id"], "previous": prev})
@@ -323,17 +328,17 @@ def reject(led: Ledger, request_id: str, approver: str, reason: str) -> dict:
                                     "status": "rejected", "decided_by": approver, "reason": reason})
 
 
-def rollback(led: Ledger, approver: str, to_model: str | None = None) -> dict:
+def rollback(led: Ledger, approver: str, to_model: str | None = None, problem: str = PROBLEM) -> dict:
     """Restore the previous champion (or a named earlier one). The history is kept, not rewritten."""
-    hist = champion_history(led)
-    cur = current_champion(led)
+    hist = champion_history(led, problem)
+    cur = current_champion(led, problem)
     earlier = [CHAMPION_DEFAULT] + [h["model_id"] for h in hist]
     target = to_model or (hist[-1]["previous"] if hist else None)
     if target is None or target == cur:
         raise ValueError("nothing to roll back to")
     if target not in earlier:
         raise ValueError(f"{target} was never a champion")
-    rec = led.append("approvals", {"id": f"champion:{now_iso()}", "type": "champion_change", "problem": PROBLEM,
+    rec = led.append("approvals", {"id": f"champion:{problem}:{now_iso()}", "type": "champion_change", "problem": problem,
                                    "model_id": target, "previous": cur, "via": "rollback", "decided_by": approver})
-    led.audit(approver, "rollback", {"from": cur, "to": target})
+    led.audit(approver, "rollback", {"problem": problem, "from": cur, "to": target})
     return rec

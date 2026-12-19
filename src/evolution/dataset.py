@@ -89,8 +89,10 @@ def connect_ro(path: Path = DB_PATH) -> sqlite3.Connection:
     return con
 
 
-def forward_rows(con: sqlite3.Connection, settled_only: bool = True, exclude_events: set[str] | None = None) -> list[dict]:
-    """Live-recorded KXCPI quotes from FORWARD_START, within 48 h of close (settled ones by default)."""
+def forward_rows(con: sqlite3.Connection, settled_only: bool = True, exclude_events: set[str] | None = None,
+                 series: str = "KXCPI", cpi_features: bool = True) -> list[dict]:
+    """Live-recorded quotes of one series from FORWARD_START, within 48 h of close (settled ones by default).
+    CPI-only features (last print, 12-month average, nowcast) are added when cpi_features is set."""
     import baseline
     from baseline import forecast, history_before, load_releases, prob_above
     from fetch_candles import latest_markets_file
@@ -100,18 +102,20 @@ def forward_rows(con: sqlite3.Connection, settled_only: bool = True, exclude_eve
     cond = "AND m.result IN ('yes','no')" if settled_only else ""
     q = f"""SELECT s.ticker, s.recorded_at, s.yes_bid, s.yes_ask, m.event_ticker, m.close_time, m.result
             FROM market_snapshots s JOIN markets m USING (ticker)
-            WHERE m.series = 'KXCPI' AND s.recorded_at >= ? AND s.recorded_at < m.close_time
+            WHERE m.series = ? AND s.recorded_at >= ? AND s.recorded_at < m.close_time
               AND s.yes_bid IS NOT NULL AND s.yes_ask IS NOT NULL AND s.yes_ask > 0 {cond}"""
-    raw = [dict(r) for r in con.execute(q, (guard.FORWARD_START.isoformat(),))]
+    raw = [dict(r) for r in con.execute(q, (series, guard.FORWARD_START.isoformat()))]
     if not raw:
         return []
-    try:
-        markets = json.loads(latest_markets_file().read_text(encoding="utf-8"))["markets"]
-        releases = load_releases(markets)
-    except (OSError, ValueError, KeyError):
-        releases = []
-    nowcasts = [dict(r) for r in con.execute("SELECT target_month, recorded_at, cpi FROM nowcasts")]
-    sigma = _nowcast_sigma()
+    releases, nowcasts, sigma = [], [], None
+    if cpi_features:
+        try:
+            markets = json.loads(latest_markets_file().read_text(encoding="utf-8"))["markets"]
+            releases = load_releases(markets)
+        except (OSError, ValueError, KeyError):
+            releases = []
+        nowcasts = [dict(r) for r in con.execute("SELECT target_month, recorded_at, cpi FROM nowcasts")]
+        sigma = _nowcast_sigma()
     out = []
     for r in raw:
         if r["event_ticker"] in exclude_events:
@@ -121,13 +125,15 @@ def forward_rows(con: sqlite3.Connection, settled_only: bool = True, exclude_eve
         hours = (close - rec).total_seconds() / 3600
         if not 0 < hours <= MAX_FORWARD_HOURS:
             continue
-        strike = baseline.strike_from_ticker(r["ticker"])
-        hist = history_before(releases, rec)
-        f_last, f_avg = forecast(hist, "last"), forecast(hist, "avg12")
-        month = _target_month(r["event_ticker"])
-        known = [n for n in nowcasts if n["target_month"] == month and n["recorded_at"] <= r["recorded_at"]
-                 and n["cpi"] is not None]
-        nc = max(known, key=lambda n: n["recorded_at"])["cpi"] if known else None
+        strike, f_last, f_avg, nc = None, None, None, None
+        if cpi_features:
+            strike = baseline.strike_from_ticker(r["ticker"])
+            hist = history_before(releases, rec)
+            f_last, f_avg = forecast(hist, "last"), forecast(hist, "avg12")
+            month = _target_month(r["event_ticker"])
+            known = [n for n in nowcasts if n["target_month"] == month and n["recorded_at"] <= r["recorded_at"]
+                     and n["cpi"] is not None]
+            nc = max(known, key=lambda n: n["recorded_at"])["cpi"] if known else None
         row = {"ticker": r["ticker"], "event_ticker": r["event_ticker"], "close_time": close.isoformat(),
                "as_of": r["recorded_at"], "horizon_h": 1 if hours <= 6 else 24, "hours_to_close": hours,
                "yes_bid": r["yes_bid"], "yes_ask": r["yes_ask"], "mid": (r["yes_bid"] + r["yes_ask"]) / 2,

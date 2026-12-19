@@ -53,7 +53,7 @@ def classify(r: dict, others: dict[str, float | None], move: float | None) -> tu
 
 
 def extract(led: Ledger, preds: list[dict], model_id: str, spec: str, source: str,
-            all_preds: dict[str, list[dict]] | None = None) -> int:
+            all_preds: dict[str, list[dict]] | None = None, problem: str = "kalshi_cpi_brackets") -> int:
     """Record every wrong-side prediction once. Returns how many new records were written."""
     others_by_key = {}
     for mid, pr in (all_preds or {}).items():
@@ -77,6 +77,7 @@ def extract(led: Ledger, preds: list[dict], model_id: str, spec: str, source: st
         others = others_by_key.get((r["ticker"], r["as_of"]), {})
         cause, fix = classify(r, others, move)
         rec = {"id": f"{source}:{model_id}:{r['ticker']}:{r['as_of']}", "source": source, "model_id": model_id,
+               "problem": problem,
                "model_spec": spec, "ticker": r["ticker"], "event_ticker": r["event_ticker"], "as_of": r["as_of"],
                "horizon_h": r["horizon_h"], "predicted_yes": r["p"], "outcome": r["outcome"],
                "prob_given_to_outcome": given, "confidence": max(r["p"], 1 - r["p"]),
@@ -148,11 +149,13 @@ def pattern_test(preds: list[dict], min_n: int = 20, q: float = 0.10) -> list[di
 
 def summary(led: Ledger) -> dict:
     ms = list(led.latest("mistakes").values())
-    by_cause, by_source = {}, {}
+    by_cause, by_source, by_problem = {}, {}, {}
     for m in ms:
+        pr = m.get("problem", "kalshi_cpi_brackets" if m.get("source") != "paper trading" else "paper trading")
+        by_problem[pr] = by_problem.get(pr, 0) + 1
         by_cause[m["cause"]] = by_cause.get(m["cause"], 0) + 1
         by_source[m["source"]] = by_source.get(m["source"], 0) + 1
     worst = sorted([m for m in ms if m.get("prob_given_to_outcome") is not None],
                    key=lambda m: m["prob_given_to_outcome"])[:15]
-    return {"total": len(ms), "by_cause": by_cause, "by_source": by_source, "worst": worst,
+    return {"total": len(ms), "by_cause": by_cause, "by_source": by_source, "by_problem": by_problem, "worst": worst,
             "confident_misses": sum(1 for m in ms if m.get("severity") == "confident miss")}

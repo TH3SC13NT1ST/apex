@@ -77,6 +77,25 @@ def build(c: dict, prev: dict | None) -> str:
                  f"{_f(row['brier'])} | {_f(row['log_loss'])} | {_pct(row['accuracy'])} | {_f(row['ece'], 3)} | "
                  f"{d.get('trades', 0)} | {'-' if d.get('pnl_per_contract') is None else f'{d['pnl_per_contract'] * 100:+.1f}c'} |")
     L.append("")
+    probs = c.get("problems") or {}
+    if len(probs) > 1:
+        L.append("")
+        L.append("All forecasting problems (walk-forward on each problem's development months; each has its own champion):")
+        L.append("")
+        L.append("| Problem | Dev contracts / releases | Champion | Champion Brier | Best alternative | Its Brier | Tested | Passed |")
+        L.append("|---|---|---|---|---|---|---|---|")
+        res = {e["id"]: e for e in c["dev_results"]}
+        for pid, pr in probs.items():
+            lb = pr["leaderboard"]
+            ch = next((r for r in lb if r["model_id"] == pr["champion"]), {})
+            alt = next((r for r in lb if r["model_id"] != pr["champion"] and r.get("brier") is not None), {})
+            tested = [res[i] for i in pr["dev_results"] if i in res]
+            L.append(f"| {pr['name']} | {pr['dev']['rows']} / {pr['dev']['events']} | {pr['champion']} | {_f(ch.get('brier'))} | "
+                     f"{alt.get('name', '-')} | {_f(alt.get('brier'))} | {len(tested)} | "
+                     f"{sum(1 for e in tested if e['outcome'] == 'candidate')} |")
+        for pid, why in (c.get("skipped_problems") or {}).items():
+            L.append(f"| {pid} | not modeled: {why} | | | | | | |")
+    L.append("")
     L.append("## 6. Bugs discovered and fixed")
     for d in c["diagnostics"]:
         if d["status"] in ("fail", "warn"):
@@ -90,7 +109,7 @@ def build(c: dict, prev: dict | None) -> str:
         L.append("- None.")
     for e in passed:
         b = e["comparison"]["brier"]
-        L.append(f"- {e['model_id']}: dev Brier difference {b['diff']:+.4f} (95% CI {b['ci'][0]:+.4f} to {b['ci'][1]:+.4f}), "
+        L.append(f"- {e.get('problem', '')} / {e['model_id']}: dev Brier difference {b['diff']:+.4f} (95% CI {b['ci'][0]:+.4f} to {b['ci'][1]:+.4f}), "
                  f"Holm-significant across {e['family_size']} tests. Frozen; awaiting forward data.")
     for f in validated:
         L.append(f"- {f['model_id']}: also beat the champion on {f['rows']} forward contracts. **Awaiting your approval.**")
@@ -102,10 +121,10 @@ def build(c: dict, prev: dict | None) -> str:
         cmp_ = e.get("comparison") or {}
         b = cmp_.get("brier")
         extra = f" (Brier diff {b['diff']:+.4f}, CI {b['ci'][0]:+.4f} to {b['ci'][1]:+.4f}, p = {b['p_one_sided']:.3f})" if b else ""
-        L.append(f"- {e['model_id']}: {e['verdict']}{extra}")
+        L.append(f"- {e.get('problem', '')} / {e['model_id']}: {e['verdict']}{extra}")
     for f in c["forward"]:
         if not f["state"].startswith("validated"):
-            L.append(f"- Forward check, {f['model_id']}: {f['state']} ({f['rows']} contracts / {f['events']} releases so far; "
+            L.append(f"- Forward check, {f.get('problem', '')} / {f['model_id']}: {f['state']} ({f['rows']} contracts / {f['events']} releases so far; "
                      f"needs {f['needed']['rows']} / {f['needed']['events']}).")
     L.append("")
     L.append("## 9. Change in predictive performance")

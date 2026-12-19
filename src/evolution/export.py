@@ -7,7 +7,7 @@ which treats it as optional, so the daily pipeline's export is untouched.
 
 from pathlib import Path
 
-from evolution import arena, knowledge, mistakes
+from evolution import arena, knowledge, mistakes, problems
 from evolution.ledger import Ledger
 
 OUT_DIR = Path("web/public/data")
@@ -23,7 +23,8 @@ def payload(led: Ledger, c: dict | None, report_text: str | None) -> dict:
     for e in completed:
         reg = registered.get(e["id"], {})
         b = (e.get("comparison") or {}).get("brier") or {}
-        exp_rows.append({"id": e["id"], "cycle": e.get("cycle"), "model_id": e.get("model_id"), "data": e.get("data"),
+        exp_rows.append({"id": e["id"], "cycle": e.get("cycle"), "problem": e.get("problem", arena.PROBLEM),
+                         "model_id": e.get("model_id"), "data": e.get("data"),
                          "champion": e.get("champion"), "verdict": e.get("verdict"), "outcome": e.get("outcome"),
                          "hypothesis": reg.get("hypothesis"), "success_rule": reg.get("success_rule"),
                          "registered_at": reg.get("recorded_at"), "completed_at": e.get("recorded_at"),
@@ -63,7 +64,6 @@ def payload(led: Ledger, c: dict | None, report_text: str | None) -> dict:
     kn = list(led.latest("knowledge").values())
     reports_dir = led.root / "reports"
     reports = sorted([p.stem for p in reports_dir.glob("*.md")], reverse=True) if reports_dir.exists() else []
-    hist_champ = arena.champion_history(led)
     models = []
     for mid, rec in led.latest("models").items():
         models.append({k: rec.get(k) for k in ("id", "status", "frozen_at", "spec_hash", "experiment", "reason",
@@ -73,14 +73,18 @@ def payload(led: Ledger, c: dict | None, report_text: str | None) -> dict:
         "generated_at": c["started_at"] if c else None,
         "problem": arena.PROBLEM,
         "champion": arena.current_champion(led),
-        "champion_history": [{k: h.get(k) for k in ("model_id", "previous", "via", "decided_by", "recorded_at")}
-                             for h in hist_champ],
+        "champions": {pid: arena.current_champion(led, pid) for pid in problems.PROBLEMS},
+        "problem_names": {pid: p.name for pid, p in problems.PROBLEMS.items()},
+        "champion_history": [{k: h.get(k) for k in ("problem", "model_id", "previous", "via", "decided_by", "recorded_at")}
+                             for h in [r for r in led.read("approvals") if r.get("type") == "champion_change"]],
         "schedule": {"weekday": "Sunday", "time": "09:00", "timezone": "America/Chicago",
                      "next_run": c.get("next_run") if c else None},
         "latest": None if not c else {k: c.get(k) for k in (
             "id", "trigger", "started_at", "seconds", "data_fingerprint", "dev", "forward_rows", "leaderboard",
             "forward_champion", "diagnostics", "data_quality", "patterns", "research", "knowledge", "ideas",
-            "selected", "queued", "forward", "learned", "weaknesses", "plan", "trials_all_time", "steps")},
+            "selected", "queued", "forward", "learned", "weaknesses", "plan", "trials_all_time", "steps",
+            "problems", "skipped_problems")},
+        "fixes": fixes_payload(led),
         "history": history,
         "experiments": exp_rows[::-1],
         "trials_all_time": len(registered),
@@ -97,11 +101,22 @@ def payload(led: Ledger, c: dict | None, report_text: str | None) -> dict:
         "ledger": {s: r["records"] for s, r in led.verify().items()},
         "ledger_ok": all(r["ok"] for r in led.verify().values()),
         "guardrails": ["All trading is simulated; APEX has no brokerage connection.",
-                       "The locked CPI holdout (events closing on or after 2025-09-01) is never read.",
+                       "The locked holdout (events closing on or after 2025-09-01, for every problem) is never read; its prices are not even downloaded for the new problems.",
                        "Challengers are never promoted automatically; promotion and rollback need Collin's approval.",
                        "Every experiment is pre-registered and kept, failures included; results are append-only and hash-chained.",
-                       "No paid APIs or compute without approval; each cycle has a 30-minute budget and an 8-experiment cap."],
+                       "No paid APIs or compute without approval; each cycle has a 30-minute budget and an 8-experiment cap.",
+                       "Automated fixes run on their own branch, must add a regression test and pass every check, and are never merged without review."],
     }
+
+
+def fixes_payload(led: Ledger) -> list[dict]:
+    """Automated fix attempts (src/evolution/fixer.py), newest first."""
+    out = []
+    for r in led.latest("approvals").values():
+        if r.get("type") == "fix":
+            out.append({k: r.get(k) for k in ("id", "check", "status", "branch", "compare_url", "summary", "tests",
+                                              "recorded_at", "issue")})
+    return sorted(out, key=lambda r: r.get("recorded_at") or "", reverse=True)
 
 
 def export(led: Ledger, c: dict | None = None, report_text: str | None = None, out_dir: Path = OUT_DIR) -> str:

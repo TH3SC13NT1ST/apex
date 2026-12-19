@@ -204,7 +204,7 @@ def test_biased_market_is_beaten_but_only_frozen_not_promoted(led):
     board = arena.leaderboard(rows, ["market_mid_v1", "market_platt_v1"])
     res = arena.dev_gate(led, "T1", rows, ["market_platt_v1"], "market_mid_v1", board, "fp", {}, 500)
     assert res[0]["outcome"] == "candidate"
-    assert led.latest("models")["market_platt_v1"]["status"] == "candidate"
+    assert led.latest("models")["kalshi_cpi_brackets/market_platt_v1"]["status"] == "candidate"
     assert arena.current_champion(led) == "market_mid_v1"  # nothing promoted without approval
 
 
@@ -317,13 +317,23 @@ def test_full_cycle_on_synthetic_data(led, tmp_path, monkeypatch):
     rows = synth_rows(30, seed=9)
     monkeypatch.setattr(dataset, "dev_rows", lambda path=None: rows)
     monkeypatch.setattr(dataset, "holdout_events", lambda path=None: set())
+    from evolution import history
+    payrolls = [dict(r, ticker=r["ticker"].replace("KXCPI", "KXPAYROLLS"),
+                     event_ticker=r["event_ticker"].replace("KXCPI", "KXPAYROLLS")) for r in synth_rows(20, seed=3)]
+    monkeypatch.setattr(history, "snapshot_rows", lambda series, *a, **k: payrolls if series == "KXPAYROLLS" else [])
     c = cycle._run(led, "manual", True, tmp_path / "missing.db", tmp_path / "missing.csv", export=False)
     assert all(s["ok"] for s in c["steps"]), c["steps"]
     assert len(c["ideas"]) >= 10 and c["dev_results"]
     assert c["report_path"].endswith(".md") and "## 11. Research plan" in open(c["report_path"], encoding="utf-8").read()
     assert led.verify()["cycles"]["ok"]
     c2 = cycle._run(led, "scheduled", True, tmp_path / "missing.db", tmp_path / "missing.csv", export=False)
-    tested_twice = {e["model_id"] for e in c["dev_results"]} & {e["model_id"] for e in c2["dev_results"]}
+    assert {e["problem"] for e in c["dev_results"]} == {"kalshi_cpi_brackets", "kalshi_payrolls_brackets"}
+    assert set(c["skipped_problems"]) == {"kalshi_core_cpi_brackets", "kalshi_unemployment_brackets",
+                                          "kalshi_fed_rate_brackets"}
+    pay = c["problems"]["kalshi_payrolls_brackets"]
+    assert pay["champion"] == "market_mid_v1" and "nowcast_normal_v1" not in {r["model_id"] for r in pay["leaderboard"]}
+    key = lambda e: (e["problem"], e["model_id"])  # noqa: E731
+    tested_twice = {key(e) for e in c["dev_results"]} & {key(e) for e in c2["dev_results"]}
     assert not tested_twice  # the same experiment on the same data is not repeated
     assert c2["mistakes"]["new"] == 0
     p = evo_export.payload(led, c2, "report")

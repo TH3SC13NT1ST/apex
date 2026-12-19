@@ -30,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from evolution import arena, dataset, diagnostics, guard, ideas as ideas_mod, knowledge, mistakes, report
+from evolution import arena, dataset, diagnostics, guard, ideas as ideas_mod, knowledge, mistakes, problems, report
 from evolution.ledger import Ledger, now_iso
 from evolution.models import ZOO
 
@@ -83,41 +83,68 @@ def _run(led: Ledger, trigger: str, offline: bool, db_path: Path, snapshots: Pat
     knowledge.seed(led)
 
     con = dataset.connect_ro(db_path) if db_path.exists() else None
-    dev = dataset.dev_rows(snapshots)
-    fp = dataset.data_fingerprint(dev)
-    champion = arena.current_champion(led)
-    fwd = st.run("forward data", lambda: dataset.forward_rows(con, exclude_events=dataset.holdout_events(snapshots))
-                 if con else []) or []
+    hold_events = dataset.holdout_events(snapshots) if snapshots.exists() else set()
 
-    # 1 analyze
-    budget.check("analyze")
-    board = st.run("1 analyze", lambda: arena.leaderboard(dev, list(ZOO), budget))
-    champ_fwd = arena.forward_preds(champion, dev, fwd, guard.FORWARD_START.isoformat()) if fwd else []
+    # Load every problem; skip the ones without enough development months yet.
+    loaded, skipped = {}, {}
+    for pid, prob in problems.PROBLEMS.items():
+        rows = st.run(f"load {prob.series}", lambda prob=prob: problems.dev_rows(prob, snapshots)) or []
+        if problems.usable(rows):
+            loaded[pid] = rows
+        else:
+            skipped[pid] = f"{len(dataset.months(rows))} development months (needs {problems.MIN_MONTHS})"
+    if arena.PROBLEM not in loaded:
+        raise RuntimeError("no CPI development data: run the research pipeline first")
+    dev = loaded[arena.PROBLEM]
+
+    # 1 analyze: walk-forward leaderboard and forward predictions per problem
+    per = {}
+    for pid, rows in loaded.items():
+        budget.check(f"analyze {pid}")
+        prob = problems.PROBLEMS[pid]
+        champ = arena.current_champion(led, pid)
+        mids = problems.models_for(prob, ZOO)
+        board = st.run(f"1 analyze {prob.series}", lambda rows=rows, mids=mids: arena.leaderboard(rows, mids, budget))
+        if not board:
+            continue
+        fwd = st.run(f"forward data {prob.series}", lambda prob=prob: dataset.forward_rows(
+            con, exclude_events=hold_events, series=prob.series, cpi_features=prob.cpi_features) if con else []) or []
+        champ_fwd = arena.forward_preds(champ, rows, fwd, guard.FORWARD_START.isoformat()) if fwd else []
+        per[pid] = {"problem": prob, "rows": rows, "fp": dataset.data_fingerprint(rows), "champion": champ,
+                    "models": mids, "board": board, "fwd": fwd, "champ_fwd": champ_fwd}
+    cpi = per[arena.PROBLEM]
+    champion, board, fp, fwd, champ_fwd = cpi["champion"], cpi["board"], cpi["fp"], cpi["fwd"], cpi["champ_fwd"]
 
     # 0 diagnostics (needs the walk-forward predictions)
-    diag = st.run("0 diagnostics", lambda: diagnostics.run_all(led, dev, con, board["preds"], board["table"],
-                                                                champ_fwd, champion)) or []
+    diag = st.run("0 diagnostics", lambda: diagnostics.run_all(
+        led, dev, con, board["preds"], board["table"], champ_fwd, champion,
+        other_rows={pid: x["rows"] for pid, x in per.items() if pid != arena.PROBLEM})) or []
     for d in diag:
         led.append("diagnostics", {"id": f"{cycle_id}:{d['id']}", "cycle": cycle_id, **d})
     dq = st.run("data quality", lambda: diagnostics.data_quality(con, started)) or []
 
-    # 2 mistakes
-    def do_mistakes():
-        spec = arena.spec_hash(champion)
-        n = mistakes.extract(led, board["preds"][champion], champion, spec, "walk-forward (dev months)", board["preds"])
-        n += mistakes.extract(led, champ_fwd, champion, spec, "forward (live recorded)")
-        if con:
-            n += mistakes.paper_losses(led, [dict(r) for r in con.execute("SELECT * FROM paper_trades")])
-        return n
-    new_mistakes = st.run("2 mistakes", do_mistakes) or 0
-
-    # 3 root causes
-    patterns = st.run("3 root causes", lambda: mistakes.pattern_test(board["preds"][champion] + champ_fwd)) or []
-    for p in patterns:
-        if p["verdict"].startswith("learnable"):
-            knowledge.remember(led, "pattern", f"{champion}:{p['segment']}:{fp}", f"{p['segment']}: {p['verdict']}",
-                               f"Stated {p['stated_yes']:.1%} vs realized {p['realized_yes']:.1%}, n={p['n']}, "
-                               f"z={p['z']:.2f}", f"cycle {cycle_id}")
+    # 2 mistakes and 3 root causes, per problem
+    new_mistakes = 0
+    for pid, x in per.items():
+        def do_mistakes(x=x, pid=pid):
+            spec = arena.spec_hash(x["champion"])
+            n = mistakes.extract(led, x["board"]["preds"][x["champion"]], x["champion"], spec,
+                                 "walk-forward (dev months)", x["board"]["preds"], problem=pid)
+            n += mistakes.extract(led, x["champ_fwd"], x["champion"], spec, "forward (live recorded)", problem=pid)
+            return n
+        new_mistakes += st.run(f"2 mistakes {x['problem'].series}", do_mistakes) or 0
+        x["patterns"] = st.run(f"3 root causes {x['problem'].series}", lambda x=x: mistakes.pattern_test(
+            x["board"]["preds"][x["champion"]] + x["champ_fwd"])) or []
+        for p_ in x["patterns"]:
+            if p_["verdict"].startswith("learnable"):
+                knowledge.remember(led, "pattern", f"{pid}:{x['champion']}:{p_['segment']}:{x['fp']}",
+                                   f"{x['problem'].name}, {p_['segment']}: {p_['verdict']}",
+                                   f"Stated {p_['stated_yes']:.1%} vs realized {p_['realized_yes']:.1%}, n={p_['n']}, "
+                                   f"z={p_['z']:.2f}", f"cycle {cycle_id}", problem=pid)
+    if con:
+        new_mistakes += st.run("2 mistakes paper", lambda: mistakes.paper_losses(
+            led, [dict(r) for r in con.execute("SELECT * FROM paper_trades")])) or 0
+    patterns = cpi["patterns"]
 
     # 4 research
     research = {"found": 0, "new": 0, "errors": ["offline run"]} if offline else (
@@ -126,18 +153,34 @@ def _run(led: Ledger, trigger: str, offline: bool, db_path: Path, snapshots: Pat
         or {"found": 0, "new": 0, "errors": ["search failed"]})
 
     # 5-7 ideas, select, develop
-    idea_list = st.run("5 ideas", lambda: ideas_mod.generate(led, champion, fp, patterns, diag, board["table"])) or []
+    idea_list = []
+    for pid, x in per.items():
+        idea_list += st.run(f"5 ideas {x['problem'].series}", lambda x=x, pid=pid: ideas_mod.generate(
+            led, x["champion"], x["fp"], x["patterns"], diag, x["board"]["table"], problem=pid,
+            problem_name=x["problem"].name, backlog=(pid == arena.PROBLEM), model_ids=x["models"])) or []
+    idea_list = ideas_mod.rank(idea_list)
     for i in idea_list:
         led.append("ideas", {"id": f"{cycle_id}:{i['id']}", "cycle": cycle_id, **i})
-    chosen = ideas_mod.select(idea_list, guard.LIMITS["max_experiments"])
     queued = [i for i in idea_list if not i["runnable"] and not i.get("model_id")]
 
-    # 8-10 train, test, compare, reject
-    hyps = {i["model_id"]: i["rationale"] for i in idea_list if i.get("model_id")}
-    budget.check("experiments")
-    dev_results = st.run("8 train and test", lambda: arena.dev_gate(led, cycle_id, dev, chosen, champion, board, fp,
-                                                                    hyps, n_boot)) or []
-    forward = st.run("9 forward gate", lambda: arena.forward_gate(led, cycle_id, dev, fwd, champion, n_boot)) or []
+    # 8-10 train, test, compare, reject (per problem, each with its own Holm family)
+    dev_results, forward, chosen = [], [], []
+    for pid, x in per.items():
+        budget.check(f"experiments {pid}")
+        pick = ideas_mod.select(idea_list, guard.LIMITS["max_experiments"], pid)
+        chosen += [f"{pid}:{m}" for m in pick]
+        hyps = {i["model_id"]: i["rationale"] for i in idea_list if i.get("model_id") and i.get("problem") == pid}
+        x["dev_results"] = st.run(f"8 train and test {x['problem'].series}", lambda x=x, pick=pick, hyps=hyps, pid=pid:
+                                  arena.dev_gate(led, cycle_id, x["rows"], pick, x["champion"], x["board"], x["fp"],
+                                                 hyps, n_boot, problem=pid)) or []
+        x["forward"] = st.run(f"9 forward gate {x['problem'].series}", lambda x=x, pid=pid: arena.forward_gate(
+            led, cycle_id, x["rows"], x["fwd"], x["champion"], n_boot, problem=pid)) or []
+        for e in x["dev_results"]:
+            e.setdefault("problem", pid)
+        for f in x["forward"]:
+            f["problem"] = pid
+        dev_results += x["dev_results"]
+        forward += x["forward"]
 
     # 11 prepare
     pending = [r for r in led.latest("approvals").values() if r.get("type") == "request" and r.get("status") == "pending"]
@@ -145,10 +188,20 @@ def _run(led: Ledger, trigger: str, offline: bool, db_path: Path, snapshots: Pat
     # 12 document
     learned = []
     for e in dev_results:
-        knowledge.remember(led, "finding", e["id"], f"{e['model_id']} vs {champion}: {e['verdict']}",
+        pname = problems.PROBLEMS[e["problem"]].name
+        knowledge.remember(led, "finding", e["id"], f"{pname}: {e['model_id']} vs {e['champion']}: {e['verdict']}",
                            json.dumps({k: e["comparison"].get(k) for k in ("n", "events")} if e.get("comparison") else {}),
-                           f"cycle {cycle_id}", experiment=e["id"])
-        learned.append(f"{ZOO[e['model_id']].name}: {e['verdict']}.")
+                           f"cycle {cycle_id}", experiment=e["id"], problem=e["problem"])
+        learned.append(f"{pname}: {ZOO[e['model_id']].name}: {e['verdict']}.")
+    for pid, x in per.items():
+        if pid == arena.PROBLEM:
+            continue
+        t = x["board"]["table"]
+        cb_ = next((r for r in t if r["model_id"] == x["champion"]), None)
+        best_ = next((r for r in t if r["model_id"] != x["champion"] and r["brier"] is not None), None)
+        if cb_ and best_ and cb_["brier"] is not None:
+            learned.append(f"{x['problem'].name}: market Brier {cb_['brier']:.4f} on {cb_['n']} walk-forward contracts; "
+                           f"best alternative {best_['name']} {best_['brier']:.4f}.")
     best = next((r for r in board["table"] if r["model_id"] != champion and r["brier"] is not None), None)
     cb = next(r for r in board["table"] if r["model_id"] == champion)
     if best and cb["brier"] is not None:
@@ -163,7 +216,9 @@ def _run(led: Ledger, trigger: str, offline: bool, db_path: Path, snapshots: Pat
     weaknesses = [f"Only {len(dataset.months(dev))} development months; small differences between calibrators can't be resolved.",
                   f"Forward evidence: {len(champ_fwd)} settled live-recorded contracts so far; confirmation needs "
                   f"{arena.FORWARD_MIN_ROWS}+ across {arena.FORWARD_MIN_EVENTS}+ releases.",
-                  "One forecasting problem (CPI brackets). Payrolls, unemployment and Fed markets are recorded but not yet modeled."]
+                  "Payrolls, unemployment, core CPI and Fed problems have market-only features so far; no validated "
+                  "point-in-time macro data for them yet."]
+    weaknesses += [f"{problems.PROBLEMS[pid].name} not modeled yet: {why}." for pid, why in skipped.items()]
     weaknesses += [f"{d['name']}: {d['detail']}" for d in diag if d["status"] in ("fail", "warn")]
     plan = []
     cands = [m for m, r in led.latest("models").items() if r.get("status") == "candidate"]
@@ -181,13 +236,22 @@ def _run(led: Ledger, trigger: str, offline: bool, db_path: Path, snapshots: Pat
          "patterns": patterns, "research": research, "knowledge": knowledge.stats(led), "ideas": idea_list,
          "selected": chosen, "queued": [i["id"] for i in queued], "dev_results": dev_results, "forward": forward,
          "pending_approvals": pending, "learned": learned, "weaknesses": weaknesses, "plan": plan,
-         "trials_all_time": trials, "next_run": next_run(started).isoformat(), "steps": st.log}
+         "trials_all_time": trials, "next_run": next_run(started).isoformat(), "steps": st.log,
+         "skipped_problems": skipped,
+         "problems": {pid: {"name": x["problem"].name, "series": x["problem"].series, "champion": x["champion"],
+                            "data_fingerprint": x["fp"], "dev": dataset.describe(x["rows"]), "forward_rows": len(x["fwd"]),
+                            "leaderboard": x["board"]["table"], "patterns": x["patterns"],
+                            "forward_champion": arena.score(x["champ_fwd"]) if x["champ_fwd"] else {"n": 0},
+                            "dev_results": [e["id"] for e in x["dev_results"]], "forward": x["forward"]}
+                      for pid, x in per.items()}}
     prev = next((r for r in reversed(led.read("cycles")) if r.get("status") == "completed"), None)
     text = report.build(c, prev)
     c["report_path"] = report.save(led, c, text)
     c["seconds"] = budget.elapsed()
     slim = {k: v for k, v in c.items() if k not in ("ideas",)}
     slim["leaderboard"] = [{k: v for k, v in r.items() if k not in ("reliability_table", "monthly")} for r in c["leaderboard"]]
+    slim["problems"] = {pid: {**v, "leaderboard": [{k: vv for k, vv in r.items() if k not in ("reliability_table", "monthly")}
+                                                   for r in v["leaderboard"]]} for pid, v in c["problems"].items()}
     led.append("cycles", {**slim, "status": "completed", "steps_ok": all(s["ok"] for s in st.log)})
     led.audit("evolution-engine", "cycle_end", {"cycle": cycle_id, "seconds": round(c["seconds"], 1),
                                                 "experiments": len(dev_results), "steps_ok": all(s["ok"] for s in st.log)})
