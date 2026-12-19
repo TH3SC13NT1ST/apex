@@ -1,0 +1,19 @@
+[Unit]
+Description=APEX continuous recorder (public Kalshi quotes every 60 s, paper trading only)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=apex
+Group=apex
+WorkingDirectory=/opt/apex
+EnvironmentFile=/etc/apex/env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/apex/.venv/bin/python src/stream.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

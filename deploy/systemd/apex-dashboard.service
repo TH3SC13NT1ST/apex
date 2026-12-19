@@ -1,0 +1,19 @@
+[Unit]
+Description=APEX dashboard server (127.0.0.1:8765, reached only through Tailscale Serve)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=apex
+Group=apex
+WorkingDirectory=/opt/apex
+EnvironmentFile=/etc/apex/env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/apex/.venv/bin/python src/serve.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

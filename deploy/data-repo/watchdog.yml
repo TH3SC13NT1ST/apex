@@ -1,0 +1,88 @@
+name: server watchdog and backup run
+
+# Lives in the private apex-data repository (copied from apex/deploy/data-repo/watchdog.yml).
+# Every hour it checks that the APEX cloud server has pushed recently (it pushes a heartbeat hourly).
+#  * No push for 3 hours: the run fails, and GitHub emails you (first at 3 h, then 8 AM and 6 PM Central).
+#  * No daily run by 9 AM Central (server or backup): it runs the daily pipeline here instead, from the
+#    public apex code, and commits the result. Public market data only; no keys, no trading.
+# Uses this repository's own GITHUB_TOKEN; no other secrets. About 1 minute per hour of the
+# 2,000 free private-repository minutes a month, plus a few minutes on days the backup run is needed.
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: watchdog
+  cancel-in-progress: false
+
+env:
+  APEX_CODE_REF: continuous-monitoring
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out the APEX code (public)
+        uses: actions/checkout@v4
+        with:
+          repository: TH3SC13NT1ST/apex
+          ref: ${{ env.APEX_CODE_REF }}
+          path: apex
+
+      - name: Check out this data repository
+        uses: actions/checkout@v4
+        with:
+          path: apex/data
+          fetch-depth: 300
+
+      - name: How long since the server pushed?
+        id: age
+        working-directory: apex/data
+        run: |
+          last=$(git log -1 --format=%ct --author=apex-server || true)
+          age=$(( $(date +%s) - ${last:-0} ))
+          today=$(TZ=America/Chicago date +%F)
+          hour=$(TZ=America/Chicago date +%-H)
+          echo "Last server push: $((age / 60)) minutes ago"
+          if git log -n 300 --format=%s | grep -q "daily $today"; then need=no
+          elif [ "$hour" -ge 9 ]; then need=yes; else need=no; fi
+          echo "age=$age" >> "$GITHUB_OUTPUT"
+          echo "hour=$hour" >> "$GITHUB_OUTPUT"
+          echo "need_daily=$need" >> "$GITHUB_OUTPUT"
+          echo "today=$today" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v5
+        if: steps.age.outputs.need_daily == 'yes'
+        with:
+          python-version: "3.13"
+
+      - name: Backup daily run (the server's didn't happen)
+        if: steps.age.outputs.need_daily == 'yes'
+        working-directory: apex
+        env:
+          APEX_SOURCE: cloud
+        run: |
+          pip install -q -r requirements.txt
+          python src/pipeline.py --record --etf || echo "pipeline reported a failed step"
+          cd data
+          git config user.name "apex-watchdog"
+          git config user.email "apex-watchdog@users.noreply.github.com"
+          git add -A
+          git commit -q -m "cloud daily ${{ steps.age.outputs.today }} (backup run)" || echo "nothing new"
+          for i in 1 2 3 4; do git pull -q --rebase && git push -q && break; sleep $((i * 10)); done
+
+      - name: Alert if the server has gone quiet
+        run: |
+          age=${{ steps.age.outputs.age }}; hour=${{ steps.age.outputs.hour }}
+          if [ "$age" -lt 10800 ]; then echo "Server is fine."; exit 0; fi
+          if [ "$age" -lt 14400 ] || [ "$hour" = 8 ] || [ "$hour" = 18 ]; then
+            echo "::error::The APEX server hasn't pushed for $((age / 3600)) hours. Check the VM in Google Cloud."
+            exit 1
+          fi
+          echo "Still quiet ($((age / 3600)) h); reminder emails go out at 8 AM and 6 PM Central."

@@ -1,0 +1,14 @@
+[Unit]
+Description=APEX release-window recording
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=apex
+Group=apex
+WorkingDirectory=/opt/apex
+EnvironmentFile=/etc/apex/env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/apex/.venv/bin/python src/release_watch.py
+TimeoutStartSec=10min

@@ -1,0 +1,16 @@
+# .gitignore for the private apex-data repository (copied from apex/deploy/data-repo/gitignore).
+# Rebuilt from raw files on every machine:
+apex.db
+apex.db-*
+# Locks and temporary files:
+.pipeline.lock
+*.tmp
+stream/.recorder.lock
+# Recorder: today's files change every minute; finished days are committed as .jsonl.gz.
+stream/status.json
+stream/*/*.jsonl
+# Never store real-money settings or keys, even in a private repository:
+autotrade/live.json
+*.key
+*.pem
+.env

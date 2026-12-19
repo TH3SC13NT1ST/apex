@@ -1,0 +1,14 @@
+[Unit]
+Description=APEX data sync to the private data repository
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=apex
+Group=apex
+WorkingDirectory=/opt/apex
+EnvironmentFile=/etc/apex/env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/bin/bash /opt/apex/deploy/sync.sh push
+TimeoutStartSec=20min

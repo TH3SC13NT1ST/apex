@@ -34,3 +34,13 @@
   60 s and stores only changes. Automatic paper trading for frozen Evolution candidates ($250 each). Real-money path
   built but off: Collin's own `live.json`, empty strategy list by default, caps $5/order, $25/day, $250 total, STOP
   file. Collin asked for automatic real-money trading; per standing rules Claude does not switch it on or place orders.
+
+## 2026-12-19: Run APEX on a free Google Cloud server
+
+Collin approved moving the always-on work (recorder, daily pipeline, weekly research, dashboard) to a
+Google Cloud e2-micro on the always-free tier, with a private `apex-data` GitHub repo for sync and
+backup, Tailscale for private access, ntfy for alerts, and an hourly GitHub Actions watchdog in the data
+repo. Oracle's free tier was rejected (it reclaims mostly idle machines), and GitHub Actions alone was
+rejected because it can't run continuously and its schedules can be delayed. The Kalshi key and live settings
+stay on the laptop; the server has no credentials and cannot trade real money. Code updates on the server
+are manual (deploy/install.sh). Details: docs/cloud.md.

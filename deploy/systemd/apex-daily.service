@@ -1,0 +1,14 @@
+[Unit]
+Description=APEX daily pipeline
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=apex
+Group=apex
+WorkingDirectory=/opt/apex
+EnvironmentFile=/etc/apex/env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/bin/bash /opt/apex/deploy/daily.sh
+TimeoutStartSec=45min
