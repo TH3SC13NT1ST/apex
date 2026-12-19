@@ -164,3 +164,27 @@ def test_allowed_users_gate_proxied_requests(tmp_path, monkeypatch):
         assert req(port, "GET", "/", {"X-Forwarded-For": "100.64.0.9"})[0] == 403
     finally:
         httpd.shutdown()
+
+
+def test_evolution_run_endpoint_guarded(tmp_path):
+    dist, data = tmp_path / "dist", tmp_path / "data"
+    dist.mkdir()
+    data.mkdir()
+    refresh, evo = FakeRefresh(), FakeRefresh()
+    evo.min_gap = 3600
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), serve.make_handler(refresh, 0, dist, data, evolution=evo))
+    port = httpd.server_address[1]
+    httpd.RequestHandlerClass = serve.make_handler(refresh, port, dist, data, evolution=evo)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        s, _, b = req(port, "GET", "/api/status")
+        assert json.loads(b)["evolution"]["allowed"] is True
+        assert req(port, "POST", "/api/evolution/run")[0] == 403  # no CSRF header
+        s, _, b = req(port, "POST", "/api/evolution/run", {"X-APEX-Request": "1"})
+        assert s == 202 and evo.calls == 1 and refresh.calls == 0
+        s, _, b = req(port, "POST", "/api/evolution/run", {"X-APEX-Request": "1"})
+        assert s == 429  # at most once an hour
+        s, _, _ = req(port, "POST", "/api/evolution/run", {"X-APEX-Request": "1", "X-Forwarded-For": "1.2.3.4"})
+        assert s == 403  # remote (proxied) requests can't start it
+    finally:
+        httpd.shutdown()

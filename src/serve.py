@@ -11,6 +11,8 @@ and the launcher (scripts/serve_dashboard.cmd) reuses it when it is already runn
 API
     GET  /api/status    {"app": "apex", ...} plus the state of the manual refresh
     POST /api/refresh   run the daily pipeline now (record + ingest + paper + research + export)
+    POST /api/evolution/run   run the Evolution Engine's weekly research cycle now (same guards;
+                        at most once an hour; it never touches the paper portfolios or raw data)
 
 Safety
   * Binds to 127.0.0.1 by default. Nothing is reachable from other machines unless you
@@ -60,8 +62,12 @@ SECURITY_HEADERS = {
 class Refresh:
     """Runs the pipeline in a background process, one at a time."""
 
-    def __init__(self, cmd: list[str] | None = None):
+    def __init__(self, cmd: list[str] | None = None, log: Path | None = None, min_gap: int = MIN_GAP_SECONDS,
+                 label: str = "refresh"):
         self.cmd = cmd or [sys.executable, "src/pipeline.py", "--record", "--etf"]
+        self.log = log or LOG
+        self.min_gap = min_gap
+        self.label = label
         self.lock = threading.Lock()
         self.running = False
         self.last_started: datetime | None = None
@@ -72,25 +78,25 @@ class Refresh:
         iso = lambda d: d.isoformat() if d else None  # noqa: E731
         return {"running": self.running, "last_started": iso(self.last_started),
                 "last_finished": iso(self.last_finished), "last_exit": self.last_exit,
-                "min_gap_seconds": MIN_GAP_SECONDS}
+                "min_gap_seconds": self.min_gap}
 
     def start(self, now: datetime) -> tuple[bool, str]:
         with self.lock:
             if self.running:
-                return False, "A refresh is already running."
-            if self.last_started and (now - self.last_started).total_seconds() < MIN_GAP_SECONDS:
-                wait = MIN_GAP_SECONDS - (now - self.last_started).total_seconds()
-                return False, f"Refreshed recently. Try again in {wait / 60:.0f} min."
+                return False, f"A {self.label} is already running."
+            if self.last_started and (now - self.last_started).total_seconds() < self.min_gap:
+                wait = self.min_gap - (now - self.last_started).total_seconds()
+                return False, f"Ran recently. Try again in {wait / 60:.0f} min."
             self.running = True
             self.last_started = now
         threading.Thread(target=self._run, daemon=True).start()
-        return True, "Refresh started. New data appears in about a minute."
+        return True, f"{self.label.capitalize()} started. Results appear in a minute or two."
 
     def _run(self):
-        LOG.parent.mkdir(exist_ok=True)
+        self.log.parent.mkdir(exist_ok=True)
         try:
-            with open(LOG, "a", encoding="utf-8") as log:
-                log.write(f"\n=== manual refresh {datetime.now(timezone.utc).isoformat()} ===\n")
+            with open(self.log, "a", encoding="utf-8") as log:
+                log.write(f"\n=== manual {self.label} {datetime.now(timezone.utc).isoformat()} ===\n")
                 log.flush()
                 code = subprocess.call(self.cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                                        env={**os.environ, "PYTHONIOENCODING": "utf-8"})
@@ -118,7 +124,12 @@ def safe_path(base: Path, rel: str) -> Path | None:
     return target
 
 
-def make_handler(refresh: Refresh, port: int, dist: Path = DIST, data: Path = DATA):
+def evolution_runner() -> "Refresh":
+    return Refresh(cmd=[sys.executable, "src/evolve.py", "run", "--manual"], log=ROOT / "logs" / "evolution.log",
+                   min_gap=3600, label="research cycle")
+
+
+def make_handler(refresh: Refresh, port: int, dist: Path = DIST, data: Path = DATA, evolution: "Refresh | None" = None):
     hosts = allowed_hosts(port)
     remote_refresh = os.environ.get("APEX_ALLOW_REMOTE_REFRESH") == "1"
     # Optional second check behind Tailscale Serve: only these tailnet logins may read the site.
@@ -167,7 +178,9 @@ def make_handler(refresh: Refresh, port: int, dist: Path = DIST, data: Path = DA
             path = unquote(urlparse(self.path).path)
             if path == "/api/status":
                 return self._json(200, {"app": APP_ID, "time": datetime.now(timezone.utc).isoformat(),
-                                        "refresh": {**refresh.state(), "allowed": self._may_refresh()}})
+                                        "refresh": {**refresh.state(), "allowed": self._may_refresh()},
+                                        "evolution": ({**evolution.state(), "allowed": self._may_refresh()}
+                                                      if evolution else None)})
             if path.startswith("/api/"):
                 return self._json(404, {"error": "not found"})
             if path.startswith("/data/"):
@@ -201,14 +214,15 @@ def make_handler(refresh: Refresh, port: int, dist: Path = DIST, data: Path = DA
             if not self._host_ok():
                 return
             path = urlparse(self.path).path
-            if path != "/api/refresh":
+            runner = {"/api/refresh": refresh, "/api/evolution/run": evolution}.get(path)
+            if runner is None:
                 return self._json(404, {"error": "not found"})
             if self.headers.get("X-APEX-Request") != "1":
                 return self._json(403, {"error": "missing X-APEX-Request header"})
             if not self._may_refresh():
                 return self._json(403, {"error": "manual refresh is only allowed from this computer"})
-            ok, msg = refresh.start(datetime.now(timezone.utc))
-            self._json(202 if ok else 429, {"started": ok, "message": msg, "refresh": refresh.state()})
+            ok, msg = runner.start(datetime.now(timezone.utc))
+            self._json(202 if ok else 429, {"started": ok, "message": msg, "refresh": runner.state()})
 
     return Handler
 
@@ -219,7 +233,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--host", default=os.environ.get("APEX_HOST", "127.0.0.1"))
     a = ap.parse_args(argv)
     os.chdir(ROOT)
-    server = ThreadingHTTPServer((a.host, a.port), make_handler(Refresh(), a.port))
+    server = ThreadingHTTPServer((a.host, a.port), make_handler(Refresh(), a.port, evolution=evolution_runner()))
     print(f"APEX is running at http://localhost:{a.port}  (Ctrl+C to stop)")
     try:
         server.serve_forever()
